@@ -1,17 +1,20 @@
 {
-  "name": "flipkart-hybrid-sniper",
-  "version": "7.2.0",
+  "name": "india-price-intelligence",
+  "version": "8.1.0",
   "main": "server.js",
   "engines": {
     "node": ">=18.0.0"
   },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "start:web": "SERVICE_ROLE=web node server.js",
+    "start:worker": "SERVICE_ROLE=worker node server.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.49.1",
     "axios": "^1.7.9",
     "cheerio": "^1.0.0",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
   }
 }
