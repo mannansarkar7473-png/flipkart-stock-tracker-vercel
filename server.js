@@ -19,7 +19,7 @@ const SCRAPER_API_KEYS = (process.env.SCRAPER_API_KEY || 'd8c5f8bb94d6c8e304c5ec
   .map(k => k.trim())
   .filter(Boolean);
 const EARNKARO_TOKEN = process.env.EARNKARO_TOKEN || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2NmQ5ZGUzZmY4YjQ0MTg3OTVkN2JiYzYiLCJlYXJua2FybyI6IjM3NDQzNTgiLCJpYXQiOjE3OTUxMjA0MTF9.Ck58ZbaopkF5nTtiEnMoGh9yuGfulKkORJR-rZlRmAw';
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'Mamun991';
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
 const CHECK_INTERVAL_SEC = 180;
 const REQUEST_GAP_MS = 6500; // Strict 6.5s gap between requests so multiple products never collide
 // =========================================================================
