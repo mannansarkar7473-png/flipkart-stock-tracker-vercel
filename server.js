@@ -572,28 +572,17 @@ async function sendTelegram(product, info, heading) {
   const priceText = price > 0 ? `₹${price.toLocaleString('en-IN')}` : 'Check Link';
 
   const offersBlock = info.offers && info.offers.length > 0
-    ? `
-🎁 *Hidden / Special Offers:*
-${info.offers.map(o => `• ${o.replace(/[*_`\[\]()]/g, '')}`).join('
-')}
-`
+    ? '\n🎁 *Hidden / Special Offers:*\n' + info.offers.map(o => '• ' + o.replace(/[*_`\[\]()]/g, '')).join('\n') + '\n'
     : '';
 
   const caption =
-    `🚨 *${heading}* 🚨
-
-` +
-    `🏪 *Store:* ${store}
-` +
-    `📦 *Product:* ${title}
-` +
-    `📍 *Pin Code:* \`${product.pincode}\` (Available ✅)
-` +
-    `💰 *Live Price:* ${priceText}${mrpPart}
-` +
+    `🚨 *${heading}* 🚨\n\n` +
+    `🏪 *Store:* ${store}\n` +
+    `📦 *Product:* ${title}\n` +
+    `📍 *Pin Code:* \`${product.pincode}\` (Available ✅)\n` +
+    `💰 *Live Price:* ${priceText}${mrpPart}\n` +
     offersBlock +
-    `
-👉 *Order Link:* ${finalLink}`;
+    `\n👉 *Order Link:* ${finalLink}`;
 
   const replyMarkup = {
     inline_keyboard: [[{ text: `🛒 BUY NOW ON ${store}`, url: finalLink }]]
@@ -915,9 +904,7 @@ function markKeyCooldown(key, hours = 12, reason = 'Quota/Block') {
   deadKeysUntil.set(key, Date.now() + hours * 3600 * 1000);
   if (!alreadyDead) {
     const masked = `${key.slice(0, 6)}...${key.slice(-4)}`;
-    sendTelegramRaw(`⚠️ *ScraperAPI Key Cooldown (${hours}h)*
-Key: \`${masked}\`
-Reason: ${reason}`);
+    sendTelegramRaw(`⚠️ *ScraperAPI Key Cooldown (${hours}h)*\nKey: \`${masked}\`\nReason: ${reason}`);
   }
 }
 
@@ -1275,19 +1262,12 @@ async function handleTelegramMessage(msg) {
     const activeKeys = SCRAPER_API_KEYS.filter(k => (deadKeysUntil.get(k) || 0) <= now).length;
     const uptimeMin = Math.round(process.uptime() / 60);
     await sendTelegramRaw(
-      `📊 *Sniper v7.0 Lifetime Status*
-
-` +
-      `🟢 *Uptime:* ${uptimeMin} mins
-` +
-      `📦 *Active Products:* ${count || 0}
-` +
-      `🔑 *Healthy Scraper Keys:* ${activeKeys}/${SCRAPER_API_KEYS.length}
-` +
-      `🔄 *Total Scans:* ${stats.totalScansCompleted}
-` +
-      `⚡ *Direct vs Proxy Hits:* ${stats.directHits} / ${stats.proxyHits}
-` +
+      `📊 *Sniper v7.0 Lifetime Status*\n\n` +
+      `🟢 *Uptime:* ${uptimeMin} mins\n` +
+      `📦 *Active Products:* ${count || 0}\n` +
+      `🔑 *Healthy Scraper Keys:* ${activeKeys}/${SCRAPER_API_KEYS.length}\n` +
+      `🔄 *Total Scans:* ${stats.totalScansCompleted}\n` +
+      `⚡ *Direct vs Proxy Hits:* ${stats.directHits} / ${stats.proxyHits}\n` +
       `🕒 *Last Scan:* ${stats.lastScanAt ? new Date(stats.lastScanAt).toLocaleTimeString('en-IN') : 'Running...'}`,
       fromChat
     );
@@ -1297,18 +1277,14 @@ async function handleTelegramMessage(msg) {
   } else if (text.startsWith('/seed')) {
     const res = await importProductsList(PRELOADED_PRODUCTS);
     checkAllProducts(IS_SERVERLESS ? 6 : 0);
-    await sendTelegramRaw(`🌱 *Preloaded Catalog Synced!*
-Added: ${res.added} | Already Existed: ${res.skipped}`, fromChat);
+    await sendTelegramRaw(`🌱 *Preloaded Catalog Synced!*\nAdded: ${res.added} | Already Existed: ${res.skipped}`, fromChat);
   } else if (text.startsWith('/list')) {
     const { data } = await supabase.from('tracked_products').select('name, url, last_price, target_price, status').eq('active', true).limit(15);
     if (!data || !data.length) {
       await sendTelegramRaw('Abhi koi active product nahi hai. `/seed` bhej kar 52 products load karein.', fromChat);
     } else {
-      const lines = data.map((p, i) => `${i + 1}. [${getStoreFromUrl(p.url)}] ${p.name.slice(0, 32)} — ₹${p.last_price || '?'} (Target: ₹${p.target_price || 'Stock'})`).join('
-');
-      await sendTelegramRaw(`📋 *Top Active Products (Latest 15):*
-
-${lines}`, fromChat);
+      const lines = data.map((p, i) => `${i + 1}. [${getStoreFromUrl(p.url)}] ${p.name.slice(0, 32)} — ₹${p.last_price || '?'} (Target: ₹${p.target_price || 'Stock'})`).join('\n');
+      await sendTelegramRaw(`📋 *Top Active Products (Latest 15):*\n\n${lines}`, fromChat);
     }
   } else if (text.startsWith('/add ')) {
     const parts = text.replace('/add ', '').trim().split(/\s+/);
@@ -1316,13 +1292,11 @@ ${lines}`, fromChat);
     const target = parts[1] ? Number(parts[1]) : null;
     const parsed = detectAndCleanUrl(url);
     if (!parsed) {
-      await sendTelegramRaw('❌ Sahi Amazon, Flipkart, Myntra ya Nykaa product link bhejein.
-Example: `/add https://www.flipkart.com/... 299`', fromChat);
+      await sendTelegramRaw('❌ Sahi Amazon, Flipkart, Myntra ya Nykaa product link bhejein.\nExample: `/add https://www.flipkart.com/... 299`', fromChat);
     } else {
       const res = await importProductsList([{ url: parsed.clean, mode: target ? 'PRICE' : 'STOCK', target_price: target }]);
       checkAllProducts(1);
-      await sendTelegramRaw(`✅ *Product Added!* (${parsed.store})
-Added: ${res.added} | Target: ${target ? '₹' + target : 'Stock Alert'}`, fromChat);
+      await sendTelegramRaw(`✅ *Product Added!* (${parsed.store})\nAdded: ${res.added} | Target: ${target ? '₹' + target : 'Stock Alert'}`, fromChat);
     }
   }
 }
@@ -1679,8 +1653,7 @@ const HTML = `<!DOCTYPE html>
       byId("bulkSubmitBtn").addEventListener("click", function() {
         var raw = byId("bulkText").value.trim();
         if (!raw) return;
-        var lines = raw.split(/
-+/).map(function(l) { return l.trim(); }).filter(Boolean);
+        var lines = raw.split(/\r?\n+/).map(function(l) { return l.trim(); }).filter(Boolean);
         var items = lines.map(function(line) {
           var parts = line.split("|").map(function(s) { return s.trim(); });
           return {
