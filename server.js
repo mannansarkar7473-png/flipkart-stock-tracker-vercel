@@ -28,7 +28,7 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
 const CRON_SECRET = process.env.CRON_SECRET || 'sniper24x7';
 const DEFAULT_PINCODE = process.env.DEFAULT_PINCODE || '462023';
 const CHECK_INTERVAL_SEC = Number(process.env.CHECK_INTERVAL_SEC) || 180;
-const REQUEST_GAP_MS = Number(process.env.REQUEST_GAP_MS) || 6000;
+const REQUEST_GAP_MS = Number(process.env.REQUEST_GAP_MS) || 1200;
 const ENABLE_TG_COMMANDS = (process.env.ENABLE_TG_COMMANDS || 'true').toLowerCase() === 'true';
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 // =========================================================================
@@ -42,367 +42,418 @@ const PRELOADED_PRODUCTS = [
     "url": "https://www.flipkart.com/x/p/x?pid=MSCDZCUUM2FBMGZC",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 309
+    "base_price": 309,
+    "target_price": 247
   },
   {
     "name": "Nivea Cocoa Nourish Oil in Lotion (400 ml)",
     "url": "https://www.amazon.in/Nivea-Cocoa-Nourish-Lotion-400ml/dp/B00NW7NTTW",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 337
+    "base_price": 337,
+    "target_price": 269
   },
   {
     "name": "Nivea Cocoa Nourish Oil in Lotion (400 ml)",
     "url": "https://www.myntra.com/body-cream-and-lotion/nivea/nivea-cocoa-nourish-body-lotion-hyaluronic-acid-moisturizer-face-cream-for-dry-skin-400ml/1884773/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 365
+    "base_price": 365,
+    "target_price": 292
   },
   {
     "name": "Nivea Cocoa Nourish Oil in Lotion (400 ml)",
     "url": "https://www.nykaa.com/nivea-body-lotion-oil-in-lotion-cocoa-nourish-for-very-dry-skin/p/662352",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 304
+    "base_price": 304,
+    "target_price": 243
   },
   {
     "name": "Dettol Original Bathing Soap Combo (10 x 125g (1250g))",
     "url": "https://www.flipkart.com/dettol-original-bathing-soap-men-women-face-body-hands-combo-summer/p/itmd6631052fd5f5?pid=SOPFDVDJDZHUVRGC",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 898
+    "base_price": 898,
+    "target_price": 718
   },
   {
     "name": "Dettol Original Bathing Soap Combo (10 x 150g (1500g))",
     "url": "https://www.flipkart.com/dettol-original-bathing-soap-men-women-face-body-hands-combo-summer/p/itmd6631052fd5f5?pid=SOPFQPDVE94YEYZV",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 1050
+    "base_price": 1050,
+    "target_price": 840
   },
   {
     "name": "Dabur Red Ayurvedic Toothpaste (700g Pack)",
     "url": "https://www.flipkart.com/x/p/x?pid=TPSG5H7NHHC6VDHT",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 464
+    "base_price": 464,
+    "target_price": 371
   },
   {
     "name": "Colgate Visible White Toothpaste (4 x 120g (480g))",
     "url": "https://www.flipkart.com/colgate-visible-white-toothpaste-teeth-whitening-starts-1-week-combo-pack/p/itmd3d0ee5f4c789?pid=TPSFMSDZC5ZHYZEJ",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 403
+    "base_price": 403,
+    "target_price": 322
   },
   {
     "name": "Colgate Visible White Toothpaste (4 x 120g (480g))",
     "url": "https://www.amazon.in/dp/B07FZ18FMF",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 365
+    "base_price": 365,
+    "target_price": 292
   },
   {
     "name": "Colgate Visible White Toothpaste (4 x 120g (480g))",
     "url": "https://www.myntra.com/toothpaste-and-tooth-powder/colgate/colgate-set-of-4-visible-white-teeth-whitening-toothpaste---removes-stains----120-g-each/27358832/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 546
+    "base_price": 546,
+    "target_price": 436
   },
   {
     "name": "Colgate Strong Teeth Toothpaste (500g / 800g Saver)",
     "url": "https://www.flipkart.com/colgate-strong-teeth-indias-no-1-toothpaste-brand-calcium-boost-2x-stronger/p/itm4d7c581f4721a?pid=TPSGZEKHZRTCZA5F",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 540
+    "base_price": 540,
+    "target_price": 432
   },
   {
     "name": "Colgate Strong Teeth Toothpaste (500g / 800g Saver)",
     "url": "https://www.nykaa.com/colgate-strong-teeth-anticavity-toothpaste-with-amino-shakti-saver-pack-500gm/p/647109",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 270
+    "base_price": 270,
+    "target_price": 216
   },
   {
     "name": "Sensodyne Fresh Mint Toothpaste (150g Single)",
     "url": "https://www.flipkart.com/sensodyne-daily-sensitivity-relief-fresh-mint-toothpaste/p/itm3332f9d876dc1?pid=TPSH7UNW9QZ5HCKH",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 235
+    "base_price": 235,
+    "target_price": 188
   },
   {
     "name": "Sensodyne Fresh Mint Toothpaste (150g Single)",
     "url": "https://www.myntra.com/toothpaste-and-tooth-powder/sensodyne/sensodyne-fresh-mint-toothpaste-for-strong-teeth--healthy-gums---150g/28049468/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 245
+    "base_price": 245,
+    "target_price": 196
   },
   {
     "name": "Sensodyne Fresh Mint Combo (6 x 40g (240g))",
     "url": "https://www.flipkart.com/sensodyne-fresh-mint-toothpaste-combo-pack-daily-sensitivity-protection-po-6-40gm-6/p/itmed83b562ba9f4?pid=TPSHZ2Y3BTRYYG9W",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 413
+    "base_price": 413,
+    "target_price": 330
   },
   {
     "name": "Clean & Clear Foaming Face Wash (390ml / 240ml)",
     "url": "https://www.flipkart.com/clean-clear-foaming-face-wash-390ml-clinically-proven-pimple-acne-removal/p/itm857bbd1ec5c0a?pid=FCWGQC8B3HXJRFMX",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 304
+    "base_price": 304,
+    "target_price": 243
   },
   {
     "name": "Clean & Clear Foaming Face Wash (390ml / 240ml)",
     "url": "https://www.amazon.in/dp/B000LQUA6M",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 270
+    "base_price": 270,
+    "target_price": 216
   },
   {
     "name": "Clean & Clear Foaming Face Wash (390ml / 240ml)",
     "url": "https://www.nykaa.com/clean-clear-foaming-face-wash/p/5939",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 430
+    "base_price": 430,
+    "target_price": 344
   },
   {
     "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
     "url": "https://www.flipkart.com/himalaya-purifying-neem-clinically-proven-fight-against-acne-pimples-100-naturally-derived-neem-face-wash/p/itm7636af40c45c6?pid=FCWF8PHR3CDUWDYN",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 425
+    "base_price": 425,
+    "target_price": 340
   },
   {
     "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
     "url": "https://www.amazon.in/dp/B07VX3R5VF",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 340
+    "base_price": 340,
+    "target_price": 272
   },
   {
     "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
     "url": "https://www.myntra.com/face-wash-and-cleanser/himalaya/himalaya-set-of-3-purifying-neem-face-wash-to-prevent-pimples---400-ml-each/29534462/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 736
+    "base_price": 736,
+    "target_price": 588
   },
   {
     "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
     "url": "https://www.nykaa.com/himalaya-purifying-neem-face-wash-400-ml/p/592540",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 359
+    "base_price": 359,
+    "target_price": 287
   },
   {
     "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
     "url": "https://www.flipkart.com/garnier-men-turbo-bright-anti-pollution-double-action-foam-vitamin-c-charcoal-face-wash/p/itmd5815a7e63bee?pid=FCWGF44HDSWKKMYP",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 269
+    "base_price": 269,
+    "target_price": 215
   },
   {
     "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
     "url": "https://www.amazon.in/dp/B00BMR071W",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 357
+    "base_price": 357,
+    "target_price": 285
   },
   {
     "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
     "url": "https://www.myntra.com/face-wash-and-cleanser/garnier/garnier-men-turbo-bright-double-action-face-wash-with-charcoal-and-vitamin-c---150g/13324924/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 383
+    "base_price": 383,
+    "target_price": 306
   },
   {
     "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
     "url": "https://www.nykaa.com/garnier-men-powerwhite-duo-face-wash/p/20998",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 295
+    "base_price": 295,
+    "target_price": 236
   },
   {
     "name": "Mamaearth Vitamin C & Turmeric Face Wash (250 ml Pump)",
     "url": "https://www.flipkart.com/mamaearth-vitamin-c-turmeric-skin-illumination-face-wash/p/itme338b72f70f65?pid=FCWGG3Z6S2AFPBYV",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 499
+    "base_price": 499,
+    "target_price": 399
   },
   {
     "name": "Mamaearth Vitamin C & Turmeric Face Wash (250 ml Pump)",
     "url": "https://www.nykaa.com/mamaearth-vitamin-c-face-wash-with-vitamin-c-and-turmeric-for-skin-illumination/p/3595453",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 300
+    "base_price": 300,
+    "target_price": 240
   },
   {
     "name": "Mamaearth Rice Water & Niacinamide Face Wash (150ml / 200ml / Set of 2)",
     "url": "https://www.flipkart.com/mamaearth-rice-water-niacinamide-glass-skin-face-wash/p/itm22ddd37f6d44a?pid=FCWH4DKF3PZVHSAW",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 408
+    "base_price": 408,
+    "target_price": 326
   },
   {
     "name": "Mamaearth Rice Water & Niacinamide Face Wash (150ml / 200ml / Set of 2)",
     "url": "https://www.myntra.com/face-wash-and-cleanser/mamaearth/mamaearth-set-of-2-rice-face-wash-with-rice-water--niacinamide-150-ml-each/30862391/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 538
+    "base_price": 538,
+    "target_price": 430
   },
   {
     "name": "Mamaearth Rice Water & Niacinamide Face Wash (150ml / 200ml / Set of 2)",
     "url": "https://www.nykaa.com/mamaearth-rice-face-wash-with-rice-water-niacinamide-for-glass-skin/p/17032469",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 300
+    "base_price": 300,
+    "target_price": 240
   },
   {
     "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
     "url": "https://www.flipkart.com/pond-s-bright-beauty-niacinamide-vitamin-b3-anti-dullness-face-wash/p/itm3d38be050c9f8?pid=FCWFY6KYHZ9WYM9N",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 310
+    "base_price": 310,
+    "target_price": 248
   },
   {
     "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
     "url": "https://www.amazon.in/dp/B08NYD1GGK",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 180
+    "base_price": 180,
+    "target_price": 144
   },
   {
     "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
     "url": "https://www.myntra.com/face-wash-and-cleanser/ponds/ponds-bright-beauty-facewash-with-niacinamide-for-glass-skin-like-shine---200g/4452074/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 251
+    "base_price": 251,
+    "target_price": 200
   },
   {
     "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
     "url": "https://www.nykaa.com/ponds-white-beauty-spot-less-fairness-face-wash/p/543423",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 299
+    "base_price": 299,
+    "target_price": 239
   },
   {
     "name": "Garnier Bright Complete Vitamin C Face Wash (150 g Tube)",
     "url": "https://www.flipkart.com/garnier-bright-complete-vitamin-c-cleanser-brighter-glowing-skin-face-wash/p/itm4578478d4cc2b?pid=FCWG34QYGYYDGXKP",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 379
+    "base_price": 379,
+    "target_price": 303
   },
   {
     "name": "Garnier Bright Complete Vitamin C Face Wash (150 g Tube)",
     "url": "https://www.amazon.in/Garnier-Bright-Complete-VITAMIN-Facewash/dp/B094RQ7BQ8",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 285
+    "base_price": 285,
+    "target_price": 228
   },
   {
     "name": "Garnier Bright Complete Vitamin C Face Wash (150 g Tube)",
     "url": "https://www.nykaa.com/garnier-bright-complete-vitamin-c-facewash/p/1482371",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 339
+    "base_price": 339,
+    "target_price": 271
   },
   {
     "name": "Garnier Skin Naturals Sheet Mask Combo (Pack of 10)",
     "url": "https://www.flipkart.com/garnier-sheet-mask-pack-10-vit-c-sakura-charcoal-hydra-green-tea-po10/p/itm9337abf3cd536?pid=CBKFTAUUZHZC3R5H",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 999
+    "base_price": 999,
+    "target_price": 799
   },
   {
     "name": "Garnier Skin Naturals Sheet Mask Combo (Pack of 10)",
     "url": "https://www.nykaa.com/garnier-skin-naturals-face-serum-sheet-mask-pack-of-10/p/822101",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 880
+    "base_price": 880,
+    "target_price": 704
   },
   {
     "name": "Bajaj Almond Drops Hair Oil (650ml / 475ml / 285ml)",
     "url": "https://www.flipkart.com/bajaj-almond-drops-6x-vitamin-e-nourishment-2x-hairfall-reduction-hair-oil/p/itmd178953c02f38?pid=HOLGQ9CWGAP2XTXX",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 451
+    "base_price": 451,
+    "target_price": 360
   },
   {
     "name": "Bajaj Almond Drops Hair Oil (650ml / 475ml / 285ml)",
     "url": "https://www.myntra.com/hair-oil/bajajconsumercare/bajaj-consumer-care-almond-drops-non-sticky-hair-oil-with-vitamin-e---285-ml/27398590/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 250
+    "base_price": 250,
+    "target_price": 200
   },
   {
     "name": "Bajaj Almond Drops Hair Oil (650ml / 475ml / 285ml)",
     "url": "https://www.nykaa.com/bajaj-almond-drops-hair-oil/p/389888",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 344
+    "base_price": 344,
+    "target_price": 275
   },
   {
     "name": "Indulekha Bringha Ayurvedic Hair Oil (100 ml Bottle)",
     "url": "https://www.flipkart.com/indulekha-bringha-hair-oil-11-herbs-ayurvedic-growth/p/itm3857fa0ccfa5f?pid=HOLE9EVWUNTTZZ8P",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 513
+    "base_price": 513,
+    "target_price": 410
   },
   {
     "name": "Indulekha Bringha Ayurvedic Hair Oil (100 ml Bottle)",
     "url": "https://www.amazon.in/Indulekha-Bhringa-Bringha-Anti-Hair-Shampoo/dp/B0811TH7QH",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 399
+    "base_price": 399,
+    "target_price": 319
   },
   {
     "name": "Indulekha Bringha Ayurvedic Hair Oil (100 ml Bottle)",
     "url": "https://www.myntra.com/hair/indulekha/indulekha-bringha-hair-oil-100-ml/2508145/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 323
+    "base_price": 323,
+    "target_price": 258
   },
   {
     "name": "L'Oréal Paris Total Repair 5 Kit / Shampoo (650ml+175ml+40ml / 650ml)",
     "url": "https://www.flipkart.com/l-oral-paris-total-repair-5-shampoo-650ml-conditioner-175ml-serum-40ml/p/itm60a00672511fe?pid=CBKFJQGGDTPWF3GT",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 508
+    "base_price": 508,
+    "target_price": 406
   },
   {
     "name": "L'Oréal Paris Total Repair 5 Kit / Shampoo (650ml+175ml+40ml / 650ml)",
     "url": "https://www.amazon.in/gp/product/B08HP7LJ7K",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 570
+    "base_price": 570,
+    "target_price": 456
   },
   {
     "name": "L'Oréal Paris Total Repair 5 Kit / Shampoo (650ml+175ml+40ml / 650ml)",
     "url": "https://www.nykaa.com/l-oreal-paris-total-repair-5-shampoo-1/p/10970",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 1069
+    "base_price": 1069,
+    "target_price": 855
   },
   {
     "name": "Garnier Color Naturals Creme (Shade 1 Natural Black)",
     "url": "https://www.flipkart.com/garnier-color-naturals-long-lasting-creme-shade-1-natural-black/p/itmaf36cb94570bb?pid=HRCHEQS9FYSUSX8N",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 115
+    "base_price": 115,
+    "target_price": 92
   },
   {
     "name": "Garnier Color Naturals Creme (Shade 1 Natural Black)",
     "url": "https://www.myntra.com/hair-colour/garnier/garnier-set-of-2-color-naturals-nourishing-permanent-hair-color---natural-black-1/36496516/buy",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 430
+    "base_price": 430,
+    "target_price": 344
   },
   {
     "name": "Garnier Color Naturals Creme (Shade 1 Natural Black)",
     "url": "https://www.nykaa.com/garnier-color-naturals/p/125422",
     "pincode": "462023",
     "mode": "PRICE",
-    "target_price": 239
+    "base_price": 239,
+    "target_price": 191
   }
 ];
-
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 app.use(express.json({ limit: '2mb' }));
 
@@ -493,6 +544,7 @@ function detectAndCleanUrl(rawUrl) {
 // In-Memory Fallback Store (Guarantees 100% uptime even if Supabase is paused or table missing)
 let memoryProducts = PRELOADED_PRODUCTS.map((item, idx) => {
   const parsed = detectAndCleanUrl(item.url) || { store: 'FLIPKART', clean: item.url, pid: null, lid: null };
+  const computedTarget = item.target_price || (item.base_price ? Math.floor(Number(item.base_price) * 0.8) : null);
   return {
     id: `mem-${idx + 1}`,
     name: item.name,
@@ -500,8 +552,8 @@ let memoryProducts = PRELOADED_PRODUCTS.map((item, idx) => {
     pid: parsed.pid || null,
     lid: parsed.lid || null,
     pincode: item.pincode || DEFAULT_PINCODE,
-    mode: item.mode || 'PRICE',
-    target_price: item.target_price || null,
+    mode: computedTarget ? 'PRICE' : (item.mode || 'STOCK'),
+    target_price: computedTarget,
     last_price: null,
     last_mrp: null,
     lowest_price: null,
@@ -967,7 +1019,7 @@ async function fetchProductUniversal(product) {
           'Cache-Control': 'no-cache',
           'Pragma': 'no-cache'
         },
-        timeout: 9000
+        timeout: 4500
       });
       const html = String(directRes.data || '');
       if (
@@ -993,15 +1045,17 @@ async function fetchProductUniversal(product) {
       }
     } catch (e) {}
 
-    // LAYER 2: ScraperAPI India Residential IP with Dead-Key Cooldown & Retry
-    if (SCRAPER_API_KEYS.length > 0) {
-      for (let attempt = 0; attempt < 2; attempt++) {
+    // LAYER 2: ScraperAPI India Residential IP (only if at least one key is healthy)
+    const nowTs = Date.now();
+    const hasHealthyKey = SCRAPER_API_KEYS.some(k => (deadKeysUntil.get(k) || 0) <= nowTs);
+    if (SCRAPER_API_KEYS.length > 0 && hasHealthyKey) {
+      for (let attempt = 0; attempt < 1; attempt++) {
         const apiKey = getNextHealthyKey();
         if (!apiKey) break;
 
         try {
           const proxyUrl = `https://api.scraperapi.com?api_key=${apiKey}&country_code=in&url=${encodeURIComponent(product.url)}`;
-          const proxyRes = await axios.get(proxyUrl, { timeout: 35000 });
+          const proxyRes = await axios.get(proxyUrl, { timeout: 12000 });
           const html = String(proxyRes.data || '');
 
           if (html.includes('multiple users connecting')) {
@@ -1130,7 +1184,10 @@ async function importProductsList(itemsList) {
     }
     existingSet.add(key);
 
-    const validMode = item.mode === 'PRICE' && Number(item.target_price) > 0 ? 'PRICE' : 'STOCK';
+    const effectiveTarget = Number(item.target_price) > 0
+      ? Number(item.target_price)
+      : (Number(item.base_price) > 0 ? Math.floor(Number(item.base_price) * 0.8) : null);
+    const validMode = (item.mode === 'PRICE' || effectiveTarget) && effectiveTarget > 0 ? 'PRICE' : 'STOCK';
     rowsToInsert.push({
       name: (item.name || '').trim() || `${parsed.store} Product`,
       url: parsed.clean,
@@ -1138,7 +1195,7 @@ async function importProductsList(itemsList) {
       lid: parsed.lid || null,
       pincode: pin,
       mode: validMode,
-      target_price: validMode === 'PRICE' ? Number(item.target_price) : null,
+      target_price: validMode === 'PRICE' ? effectiveTarget : null,
       status: 'CHECKING',
       alert_sent: false,
       active: true
@@ -1244,13 +1301,7 @@ async function processSingleProduct(p, forceNotify = false) {
       } else {
         updates.status = 'WAITING_PRICE';
         updates.alert_sent = false;
-        if (forceNotify && livePrice) {
-          await sendTelegram(
-            { ...p, ...updates },
-            res,
-            `LIVE SCAN UPDATE (Current: ₹${livePrice.toLocaleString('en-IN')} | Target: ₹${targetP.toLocaleString('en-IN')})`
-          );
-        }
+        // Only alert when livePrice drops to or below the 20%-less target price
       }
     } else {
       updates.status = 'IN_STOCK';
@@ -1321,9 +1372,11 @@ async function checkAllProducts(batchLimit = 0, forceNotify = false) {
 
       if (!products || products.length === 0) break;
 
-      for (const p of products) {
-        await processSingleProduct(p, forceNotify);
-        scannedCount++;
+      const CONCURRENCY = Number(process.env.SCAN_CONCURRENCY) || 6;
+      for (let i = 0; i < products.length; i += CONCURRENCY) {
+        const chunk = products.slice(i, i + CONCURRENCY);
+        await Promise.all(chunk.map(item => processSingleProduct(item, forceNotify)));
+        scannedCount += chunk.length;
       }
 
       stats.totalScansCompleted++;
@@ -1727,7 +1780,12 @@ const HTML = `<!DOCTYPE html>
                   '</div>' + offersHtml + errLine +
                 '</div>' +
               '</div>' +
-              '<div class="flex items-center gap-2 shrink-0 self-end md:self-center">' +
+              '<div class="flex flex-wrap items-center gap-2 shrink-0 self-end md:self-center">' +
+                '<div class="flex items-center bg-slate-950 border border-emerald-500/40 rounded overflow-hidden">' +
+                  '<span class="px-2 text-xs text-emerald-400">₹</span>' +
+                  '<input type="number" min="1" value="' + escHtml(p.target_price || "") + '" placeholder="Target" id="tp-' + escHtml(p.id) + '" class="w-20 bg-transparent px-1.5 py-1 text-xs text-white focus:outline-none" />' +
+                  '<button type="button" data-action="set-target" data-id="' + escHtml(p.id) + '" class="action-btn bg-emerald-600/30 hover:bg-emerald-600/50 text-emerald-200 px-2.5 py-1 text-xs font-medium cursor-pointer">Set Target</button>' +
+                '</div>' +
                 '<button type="button" data-action="toggle" data-id="' + escHtml(p.id) + '" data-active="' + (!p.active) + '" class="action-btn px-3 py-1.5 text-xs rounded bg-slate-800 hover:bg-slate-700 cursor-pointer">' + (p.active ? "Pause" : "Resume") + '</button>' +
                 '<button type="button" data-action="delete" data-id="' + escHtml(p.id) + '" class="action-btn px-3 py-1.5 text-xs rounded bg-rose-950 text-rose-300 border border-rose-800/40 cursor-pointer">Delete</button>' +
               '</div>' +
@@ -1791,7 +1849,22 @@ const HTML = `<!DOCTYPE html>
         if (!btn) return;
         var id = btn.getAttribute("data-id");
         var action = btn.getAttribute("data-action");
-        if (action === "toggle") {
+        if (action === "set-target") {
+          var inp = byId("tp-" + id);
+          var rawVal = inp ? inp.value.trim() : "";
+          var numVal = rawVal ? Number(rawVal) : null;
+          btn.textContent = "Saving...";
+          api("/api/products/" + id, {
+            method: "PATCH",
+            body: JSON.stringify({
+              target_price: numVal,
+              mode: numVal && numVal > 0 ? "PRICE" : "STOCK"
+            })
+          }).then(function() {
+            btn.textContent = "Saved ✓";
+            setTimeout(loadList, 600);
+          });
+        } else if (action === "toggle") {
           var active = btn.getAttribute("data-active") === "true";
           api("/api/products/" + id, { method: "PATCH", body: JSON.stringify({ active: active }) }).then(loadList);
         } else if (action === "delete") {
@@ -1995,12 +2068,38 @@ app.post('/api/products', checkAuth, async (req, res) => {
 });
 
 app.patch('/api/products/:id', checkAuth, async (req, res) => {
-  await supabase.from('tracked_products').update({
-    active: req.body.active,
-    alert_sent: false,
-    status: req.body.active ? 'CHECKING' : 'PAUSED'
-  }).eq('id', req.params.id);
-  res.json({ success: true });
+  const id = req.params.id;
+  const patchPayload = {};
+  if (typeof req.body.active === 'boolean') {
+    patchPayload.active = req.body.active;
+    patchPayload.status = req.body.active ? 'CHECKING' : 'PAUSED';
+    patchPayload.alert_sent = false;
+  }
+  if (req.body.mode === 'PRICE' || req.body.mode === 'STOCK') {
+    patchPayload.mode = req.body.mode;
+    patchPayload.alert_sent = false;
+  }
+  if (req.body.target_price !== undefined) {
+    const tp = req.body.target_price === null || req.body.target_price === '' ? null : Number(req.body.target_price);
+    patchPayload.target_price = tp;
+    patchPayload.mode = tp && tp > 0 ? 'PRICE' : (req.body.mode || 'STOCK');
+    patchPayload.alert_sent = false;
+  }
+  if (req.body.pincode && /^\d{6}$/.test(String(req.body.pincode).trim())) {
+    patchPayload.pincode = String(req.body.pincode).trim();
+  }
+
+  const memIdx = memoryProducts.findIndex(x => String(x.id) === String(id));
+  if (memIdx !== -1) {
+    memoryProducts[memIdx] = { ...memoryProducts[memIdx], ...patchPayload };
+  }
+
+  if (!String(id).startsWith('mem-')) {
+    try {
+      await supabase.from('tracked_products').update(patchPayload).eq('id', id);
+    } catch (e) {}
+  }
+  res.json({ success: true, updated: patchPayload });
 });
 
 app.delete('/api/products/:id', checkAuth, async (req, res) => {
