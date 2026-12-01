@@ -1,7 +1,10 @@
 {
   "name": "flipkart-hybrid-sniper",
-  "version": "5.0.0",
+  "version": "7.2.0",
   "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
     "start": "node server.js"
   },
