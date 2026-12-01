@@ -7,25 +7,412 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 // =========================================================================
-// PRE-CONFIGURED CREDENTIALS
+// PRE-CONFIGURED CREDENTIALS & LIFETIME CONFIG (ENV OVERRIDABLE)
 // =========================================================================
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://vpqhayqkovxerxertwuv.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZwcWhheXFrb3Z4ZXJ4ZXJ0d3V2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTUwNzI1MzYsImV4cCI6MjExMDY0ODUzNn0.3vAnKw1pzzVMt4MWmKIh82Qgghkf_6rL9EtDD0W-ZOc';
 const BOT_TOKEN = process.env.BOT_TOKEN || '9242430164:AAE9YigL7yAWhKKX_EUZlQBiCWx0NSgUCpE';
 const CHAT_ID = process.env.CHAT_ID || '-1004305890096';
-// Comma-separated keys supported (e.g. "key1,key2") for automatic rotation
+
+// Comma-separated ScraperAPI keys supported for automatic zero-downtime rotation
 const SCRAPER_API_KEYS = (process.env.SCRAPER_API_KEY || 'd8c5f8bb94d6c8e304c5ecf9d55bb57f')
   .split(',')
   .map(k => k.trim())
   .filter(Boolean);
+
+// Optional Backup Proxy URL template (e.g. "https://api.scrape.do?token=XYZ&url={URL}")
+const BACKUP_PROXY_TEMPLATE = process.env.BACKUP_PROXY_TEMPLATE || '';
+
 const EARNKARO_TOKEN = process.env.EARNKARO_TOKEN || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2NmQ5ZGUzZmY4YjQ0MTg3OTVkN2JiYzYiLCJlYXJua2FybyI6IjM3NDQzNTgiLCJpYXQiOjE3OTUxMjA0MTF9.Ck58ZbaopkF5nTtiEnMoGh9yuGfulKkORJR-rZlRmAw';
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
-const CHECK_INTERVAL_SEC = 180;
-const REQUEST_GAP_MS = 6500; // Strict 6.5s gap between requests so multiple products never collide
+const CRON_SECRET = process.env.CRON_SECRET || 'sniper24x7';
+const DEFAULT_PINCODE = process.env.DEFAULT_PINCODE || '462023';
+const CHECK_INTERVAL_SEC = Number(process.env.CHECK_INTERVAL_SEC) || 180;
+const REQUEST_GAP_MS = Number(process.env.REQUEST_GAP_MS) || 6000;
+const ENABLE_TG_COMMANDS = (process.env.ENABLE_TG_COMMANDS || 'true').toLowerCase() === 'true';
+const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 // =========================================================================
 
+// =========================================================================
+// PRE-LOADED 52 VERIFIED DIRECT PRODUCT URLs (FLIPKART, AMAZON, MYNTRA, NYKAA)
+// =========================================================================
+const PRELOADED_PRODUCTS = [
+  {
+    "name": "Nivea Cocoa Nourish Oil in Lotion (400 ml)",
+    "url": "https://www.flipkart.com/x/p/x?pid=MSCDZCUUM2FBMGZC",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 309
+  },
+  {
+    "name": "Nivea Cocoa Nourish Oil in Lotion (400 ml)",
+    "url": "https://www.amazon.in/Nivea-Cocoa-Nourish-Lotion-400ml/dp/B00NW7NTTW",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 337
+  },
+  {
+    "name": "Nivea Cocoa Nourish Oil in Lotion (400 ml)",
+    "url": "https://www.myntra.com/body-cream-and-lotion/nivea/nivea-cocoa-nourish-body-lotion-hyaluronic-acid-moisturizer-face-cream-for-dry-skin-400ml/1884773/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 365
+  },
+  {
+    "name": "Nivea Cocoa Nourish Oil in Lotion (400 ml)",
+    "url": "https://www.nykaa.com/nivea-body-lotion-oil-in-lotion-cocoa-nourish-for-very-dry-skin/p/662352",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 304
+  },
+  {
+    "name": "Dettol Original Bathing Soap Combo (10 x 125g (1250g))",
+    "url": "https://www.flipkart.com/dettol-original-bathing-soap-men-women-face-body-hands-combo-summer/p/itmd6631052fd5f5?pid=SOPFDVDJDZHUVRGC",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 898
+  },
+  {
+    "name": "Dettol Original Bathing Soap Combo (10 x 150g (1500g))",
+    "url": "https://www.flipkart.com/dettol-original-bathing-soap-men-women-face-body-hands-combo-summer/p/itmd6631052fd5f5?pid=SOPFQPDVE94YEYZV",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 1050
+  },
+  {
+    "name": "Dabur Red Ayurvedic Toothpaste (700g Pack)",
+    "url": "https://www.flipkart.com/x/p/x?pid=TPSG5H7NHHC6VDHT",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 464
+  },
+  {
+    "name": "Colgate Visible White Toothpaste (4 x 120g (480g))",
+    "url": "https://www.flipkart.com/colgate-visible-white-toothpaste-teeth-whitening-starts-1-week-combo-pack/p/itmd3d0ee5f4c789?pid=TPSFMSDZC5ZHYZEJ",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 403
+  },
+  {
+    "name": "Colgate Visible White Toothpaste (4 x 120g (480g))",
+    "url": "https://www.amazon.in/dp/B07FZ18FMF",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 365
+  },
+  {
+    "name": "Colgate Visible White Toothpaste (4 x 120g (480g))",
+    "url": "https://www.myntra.com/toothpaste-and-tooth-powder/colgate/colgate-set-of-4-visible-white-teeth-whitening-toothpaste---removes-stains----120-g-each/27358832/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 546
+  },
+  {
+    "name": "Colgate Strong Teeth Toothpaste (500g / 800g Saver)",
+    "url": "https://www.flipkart.com/colgate-strong-teeth-indias-no-1-toothpaste-brand-calcium-boost-2x-stronger/p/itm4d7c581f4721a?pid=TPSGZEKHZRTCZA5F",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 540
+  },
+  {
+    "name": "Colgate Strong Teeth Toothpaste (500g / 800g Saver)",
+    "url": "https://www.nykaa.com/colgate-strong-teeth-anticavity-toothpaste-with-amino-shakti-saver-pack-500gm/p/647109",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 270
+  },
+  {
+    "name": "Sensodyne Fresh Mint Toothpaste (150g Single)",
+    "url": "https://www.flipkart.com/sensodyne-daily-sensitivity-relief-fresh-mint-toothpaste/p/itm3332f9d876dc1?pid=TPSH7UNW9QZ5HCKH",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 235
+  },
+  {
+    "name": "Sensodyne Fresh Mint Toothpaste (150g Single)",
+    "url": "https://www.myntra.com/toothpaste-and-tooth-powder/sensodyne/sensodyne-fresh-mint-toothpaste-for-strong-teeth--healthy-gums---150g/28049468/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 245
+  },
+  {
+    "name": "Sensodyne Fresh Mint Combo (6 x 40g (240g))",
+    "url": "https://www.flipkart.com/sensodyne-fresh-mint-toothpaste-combo-pack-daily-sensitivity-protection-po-6-40gm-6/p/itmed83b562ba9f4?pid=TPSHZ2Y3BTRYYG9W",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 413
+  },
+  {
+    "name": "Clean & Clear Foaming Face Wash (390ml / 240ml)",
+    "url": "https://www.flipkart.com/clean-clear-foaming-face-wash-390ml-clinically-proven-pimple-acne-removal/p/itm857bbd1ec5c0a?pid=FCWGQC8B3HXJRFMX",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 304
+  },
+  {
+    "name": "Clean & Clear Foaming Face Wash (390ml / 240ml)",
+    "url": "https://www.amazon.in/dp/B000LQUA6M",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 270
+  },
+  {
+    "name": "Clean & Clear Foaming Face Wash (390ml / 240ml)",
+    "url": "https://www.nykaa.com/clean-clear-foaming-face-wash/p/5939",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 430
+  },
+  {
+    "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
+    "url": "https://www.flipkart.com/himalaya-purifying-neem-clinically-proven-fight-against-acne-pimples-100-naturally-derived-neem-face-wash/p/itm7636af40c45c6?pid=FCWF8PHR3CDUWDYN",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 425
+  },
+  {
+    "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
+    "url": "https://www.amazon.in/dp/B07VX3R5VF",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 340
+  },
+  {
+    "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
+    "url": "https://www.myntra.com/face-wash-and-cleanser/himalaya/himalaya-set-of-3-purifying-neem-face-wash-to-prevent-pimples---400-ml-each/29534462/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 736
+  },
+  {
+    "name": "Himalaya Purifying Neem Face Wash (400 ml Pump)",
+    "url": "https://www.nykaa.com/himalaya-purifying-neem-face-wash-400-ml/p/592540",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 359
+  },
+  {
+    "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
+    "url": "https://www.flipkart.com/garnier-men-turbo-bright-anti-pollution-double-action-foam-vitamin-c-charcoal-face-wash/p/itmd5815a7e63bee?pid=FCWGF44HDSWKKMYP",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 269
+  },
+  {
+    "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
+    "url": "https://www.amazon.in/dp/B00BMR071W",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 357
+  },
+  {
+    "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
+    "url": "https://www.myntra.com/face-wash-and-cleanser/garnier/garnier-men-turbo-bright-double-action-face-wash-with-charcoal-and-vitamin-c---150g/13324924/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 383
+  },
+  {
+    "name": "Garnier Men Turbo Bright Face Wash (150 g Tube)",
+    "url": "https://www.nykaa.com/garnier-men-powerwhite-duo-face-wash/p/20998",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 295
+  },
+  {
+    "name": "Mamaearth Vitamin C & Turmeric Face Wash (250 ml Pump)",
+    "url": "https://www.flipkart.com/mamaearth-vitamin-c-turmeric-skin-illumination-face-wash/p/itme338b72f70f65?pid=FCWGG3Z6S2AFPBYV",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 499
+  },
+  {
+    "name": "Mamaearth Vitamin C & Turmeric Face Wash (250 ml Pump)",
+    "url": "https://www.nykaa.com/mamaearth-vitamin-c-face-wash-with-vitamin-c-and-turmeric-for-skin-illumination/p/3595453",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 300
+  },
+  {
+    "name": "Mamaearth Rice Water & Niacinamide Face Wash (150ml / 200ml / Set of 2)",
+    "url": "https://www.flipkart.com/mamaearth-rice-water-niacinamide-glass-skin-face-wash/p/itm22ddd37f6d44a?pid=FCWH4DKF3PZVHSAW",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 408
+  },
+  {
+    "name": "Mamaearth Rice Water & Niacinamide Face Wash (150ml / 200ml / Set of 2)",
+    "url": "https://www.myntra.com/face-wash-and-cleanser/mamaearth/mamaearth-set-of-2-rice-face-wash-with-rice-water--niacinamide-150-ml-each/30862391/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 538
+  },
+  {
+    "name": "Mamaearth Rice Water & Niacinamide Face Wash (150ml / 200ml / Set of 2)",
+    "url": "https://www.nykaa.com/mamaearth-rice-face-wash-with-rice-water-niacinamide-for-glass-skin/p/17032469",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 300
+  },
+  {
+    "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
+    "url": "https://www.flipkart.com/pond-s-bright-beauty-niacinamide-vitamin-b3-anti-dullness-face-wash/p/itm3d38be050c9f8?pid=FCWFY6KYHZ9WYM9N",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 310
+  },
+  {
+    "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
+    "url": "https://www.amazon.in/dp/B08NYD1GGK",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 180
+  },
+  {
+    "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
+    "url": "https://www.myntra.com/face-wash-and-cleanser/ponds/ponds-bright-beauty-facewash-with-niacinamide-for-glass-skin-like-shine---200g/4452074/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 251
+  },
+  {
+    "name": "Pond's Bright Beauty Niacinamide Face Wash (200 g Tube)",
+    "url": "https://www.nykaa.com/ponds-white-beauty-spot-less-fairness-face-wash/p/543423",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 299
+  },
+  {
+    "name": "Garnier Bright Complete Vitamin C Face Wash (150 g Tube)",
+    "url": "https://www.flipkart.com/garnier-bright-complete-vitamin-c-cleanser-brighter-glowing-skin-face-wash/p/itm4578478d4cc2b?pid=FCWG34QYGYYDGXKP",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 379
+  },
+  {
+    "name": "Garnier Bright Complete Vitamin C Face Wash (150 g Tube)",
+    "url": "https://www.amazon.in/Garnier-Bright-Complete-VITAMIN-Facewash/dp/B094RQ7BQ8",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 285
+  },
+  {
+    "name": "Garnier Bright Complete Vitamin C Face Wash (150 g Tube)",
+    "url": "https://www.nykaa.com/garnier-bright-complete-vitamin-c-facewash/p/1482371",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 339
+  },
+  {
+    "name": "Garnier Skin Naturals Sheet Mask Combo (Pack of 10)",
+    "url": "https://www.flipkart.com/garnier-sheet-mask-pack-10-vit-c-sakura-charcoal-hydra-green-tea-po10/p/itm9337abf3cd536?pid=CBKFTAUUZHZC3R5H",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 999
+  },
+  {
+    "name": "Garnier Skin Naturals Sheet Mask Combo (Pack of 10)",
+    "url": "https://www.nykaa.com/garnier-skin-naturals-face-serum-sheet-mask-pack-of-10/p/822101",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 880
+  },
+  {
+    "name": "Bajaj Almond Drops Hair Oil (650ml / 475ml / 285ml)",
+    "url": "https://www.flipkart.com/bajaj-almond-drops-6x-vitamin-e-nourishment-2x-hairfall-reduction-hair-oil/p/itmd178953c02f38?pid=HOLGQ9CWGAP2XTXX",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 451
+  },
+  {
+    "name": "Bajaj Almond Drops Hair Oil (650ml / 475ml / 285ml)",
+    "url": "https://www.myntra.com/hair-oil/bajajconsumercare/bajaj-consumer-care-almond-drops-non-sticky-hair-oil-with-vitamin-e---285-ml/27398590/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 250
+  },
+  {
+    "name": "Bajaj Almond Drops Hair Oil (650ml / 475ml / 285ml)",
+    "url": "https://www.nykaa.com/bajaj-almond-drops-hair-oil/p/389888",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 344
+  },
+  {
+    "name": "Indulekha Bringha Ayurvedic Hair Oil (100 ml Bottle)",
+    "url": "https://www.flipkart.com/indulekha-bringha-hair-oil-11-herbs-ayurvedic-growth/p/itm3857fa0ccfa5f?pid=HOLE9EVWUNTTZZ8P",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 513
+  },
+  {
+    "name": "Indulekha Bringha Ayurvedic Hair Oil (100 ml Bottle)",
+    "url": "https://www.amazon.in/Indulekha-Bhringa-Bringha-Anti-Hair-Shampoo/dp/B0811TH7QH",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 399
+  },
+  {
+    "name": "Indulekha Bringha Ayurvedic Hair Oil (100 ml Bottle)",
+    "url": "https://www.myntra.com/hair/indulekha/indulekha-bringha-hair-oil-100-ml/2508145/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 323
+  },
+  {
+    "name": "L'Oréal Paris Total Repair 5 Kit / Shampoo (650ml+175ml+40ml / 650ml)",
+    "url": "https://www.flipkart.com/l-oral-paris-total-repair-5-shampoo-650ml-conditioner-175ml-serum-40ml/p/itm60a00672511fe?pid=CBKFJQGGDTPWF3GT",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 508
+  },
+  {
+    "name": "L'Oréal Paris Total Repair 5 Kit / Shampoo (650ml+175ml+40ml / 650ml)",
+    "url": "https://www.amazon.in/gp/product/B08HP7LJ7K",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 570
+  },
+  {
+    "name": "L'Oréal Paris Total Repair 5 Kit / Shampoo (650ml+175ml+40ml / 650ml)",
+    "url": "https://www.nykaa.com/l-oreal-paris-total-repair-5-shampoo-1/p/10970",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 1069
+  },
+  {
+    "name": "Garnier Color Naturals Creme (Shade 1 Natural Black)",
+    "url": "https://www.flipkart.com/garnier-color-naturals-long-lasting-creme-shade-1-natural-black/p/itmaf36cb94570bb?pid=HRCHEQS9FYSUSX8N",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 115
+  },
+  {
+    "name": "Garnier Color Naturals Creme (Shade 1 Natural Black)",
+    "url": "https://www.myntra.com/hair-colour/garnier/garnier-set-of-2-color-naturals-nourishing-permanent-hair-color---natural-black-1/36496516/buy",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 430
+  },
+  {
+    "name": "Garnier Color Naturals Creme (Shade 1 Natural Black)",
+    "url": "https://www.nykaa.com/garnier-color-naturals/p/125422",
+    "pincode": "462023",
+    "mode": "PRICE",
+    "target_price": 239
+  }
+];
+
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
-app.use(express.json());
+app.use(express.json({ limit: '2mb' }));
+
+// Global Crash-Proof Process Guards (100% Lifetime Uptime)
+process.on('uncaughtException', (err) => {
+  console.error('🛡️ Uncaught Exception Caught (Server Alive):', err.message);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('🛡️ Unhandled Rejection Caught (Server Alive):', reason?.message || reason);
+});
 
 function checkAuth(req, res, next) {
   const auth = req.headers.authorization;
@@ -36,9 +423,10 @@ function checkAuth(req, res, next) {
 }
 
 const USER_AGENTS = [
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.6 Mobile/15E148 Safari/604.1'
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36',
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  'Mozilla/5.0 (Linux; Android 13; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36'
 ];
 
 function getRandomUA() {
@@ -136,7 +524,7 @@ async function convertAffiliateLink(originalUrl) {
       return data.data.trim();
     }
     const rawStr = JSON.stringify(data || {});
-    const urlMatch = rawStr.match(/https?:\/\/[^\s"\\]+/);
+    const urlMatch = rawStr.match(/https?:\/\/[^\s"\]+/);
     if (
       urlMatch &&
       urlMatch[0] &&
@@ -156,6 +544,22 @@ async function convertAffiliateLink(originalUrl) {
 // =========================================================================
 // TELEGRAM ALERT SENDER
 // =========================================================================
+async function sendTelegramRaw(text, targetChatId = CHAT_ID, replyMarkup = null) {
+  try {
+    const payload = {
+      chat_id: targetChatId,
+      text,
+      parse_mode: 'Markdown',
+      disable_web_page_preview: true
+    };
+    if (replyMarkup) payload.reply_markup = replyMarkup;
+    const r = await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, payload, { timeout: 10000 });
+    return { ok: Boolean(r.data?.ok) };
+  } catch (err) {
+    return { ok: false, error: err.response?.data?.description || err.message };
+  }
+}
+
 async function sendTelegram(product, info, heading) {
   const store = getStoreFromUrl(product.url);
   const title = (info.title || product.name || `${store} Product`).replace(/[*_`\[\]()]/g, '');
@@ -168,17 +572,28 @@ async function sendTelegram(product, info, heading) {
   const priceText = price > 0 ? `₹${price.toLocaleString('en-IN')}` : 'Check Link';
 
   const offersBlock = info.offers && info.offers.length > 0
-    ? `\n🎁 *Hidden / Special Offers:*\n${info.offers.map(o => `• ${o.replace(/[*_`\[\]()]/g, '')}`).join('\n')}\n`
+    ? `
+🎁 *Hidden / Special Offers:*
+${info.offers.map(o => `• ${o.replace(/[*_`\[\]()]/g, '')}`).join('
+')}
+`
     : '';
 
   const caption =
-    `🚨 *${heading}* 🚨\n\n` +
-    `🏪 *Store:* ${store}\n` +
-    `📦 *Product:* ${title}\n` +
-    `📍 *Pin Code:* \`${product.pincode}\` (Available ✅)\n` +
-    `💰 *Live Price:* ${priceText}${mrpPart}\n` +
+    `🚨 *${heading}* 🚨
+
+` +
+    `🏪 *Store:* ${store}
+` +
+    `📦 *Product:* ${title}
+` +
+    `📍 *Pin Code:* \`${product.pincode}\` (Available ✅)
+` +
+    `💰 *Live Price:* ${priceText}${mrpPart}
+` +
     offersBlock +
-    `\n👉 *Order Link:* ${finalLink}`;
+    `
+👉 *Order Link:* ${finalLink}`;
 
   const replyMarkup = {
     inline_keyboard: [[{ text: `🛒 BUY NOW ON ${store}`, url: finalLink }]]
@@ -197,19 +612,7 @@ async function sendTelegram(product, info, heading) {
     }
   } catch (e) {}
 
-  try {
-    const r = await axios.post(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
-      chat_id: CHAT_ID,
-      text: caption,
-      parse_mode: 'Markdown',
-      disable_web_page_preview: false,
-      reply_markup: replyMarkup
-    }, { timeout: 10000 });
-    return { ok: Boolean(r.data?.ok) };
-  } catch (err) {
-    console.error('❌ Telegram Error:', err.response?.data?.description || err.message);
-    return { ok: false, error: err.response?.data?.description || err.message };
-  }
+  return sendTelegramRaw(caption, CHAT_ID, replyMarkup);
 }
 
 // =========================================================================
@@ -481,12 +884,42 @@ function parseByStore(store, html, pid) {
 }
 
 // =========================================================================
-// GLOBAL SINGLE-THREADED MUTEX + MULTI-KEY ROTATION FETCHER
-// (Prevents "multiple users connecting from your IP" even with 50+ products)
+// 4-LAYER WATERFALL SCRAPER + DEAD KEY AUTO-COOLDOWN + SERIAL QUEUE
 // =========================================================================
 let proxyMutex = Promise.resolve();
 let lastRequestTimestamp = 0;
 let keyRotationIndex = 0;
+const deadKeysUntil = new Map();
+const stats = {
+  startedAt: new Date().toISOString(),
+  totalScansCompleted: 0,
+  lastScanAt: null,
+  lastScanDurationSec: 0,
+  directHits: 0,
+  proxyHits: 0,
+  failedChecks: 0
+};
+
+function getNextHealthyKey() {
+  const now = Date.now();
+  const healthy = SCRAPER_API_KEYS.filter(k => (deadKeysUntil.get(k) || 0) <= now);
+  if (healthy.length === 0) return SCRAPER_API_KEYS[0] || null;
+  const key = healthy[keyRotationIndex % healthy.length];
+  keyRotationIndex++;
+  return key;
+}
+
+function markKeyCooldown(key, hours = 12, reason = 'Quota/Block') {
+  if (!key) return;
+  const alreadyDead = (deadKeysUntil.get(key) || 0) > Date.now();
+  deadKeysUntil.set(key, Date.now() + hours * 3600 * 1000);
+  if (!alreadyDead) {
+    const masked = `${key.slice(0, 6)}...${key.slice(-4)}`;
+    sendTelegramRaw(`⚠️ *ScraperAPI Key Cooldown (${hours}h)*
+Key: \`${masked}\`
+Reason: ${reason}`);
+  }
+}
 
 function runInSerialQueue(taskFn) {
   const next = proxyMutex.then(async () => {
@@ -509,14 +942,15 @@ async function fetchProductUniversal(product) {
     const store = getStoreFromUrl(product.url);
     const pid = product.pid || null;
 
-    // 1. Direct Fetch First (Saves proxy concurrency & credits)
+    // LAYER 1: Direct Fetch First (Saves proxy credits & fast)
     try {
       const directRes = await axios.get(product.url, {
         headers: {
           'User-Agent': getRandomUA(),
           'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
           'Accept-Language': 'en-IN,en-GB;q=0.9,en;q=0.8',
-          'Cache-Control': 'no-cache'
+          'Cache-Control': 'no-cache',
+          'Pragma': 'no-cache'
         },
         timeout: 9000
       });
@@ -529,6 +963,7 @@ async function fetchProductUniversal(product) {
       ) {
         const extracted = parseByStore(store, html, pid);
         if (extracted.price || extracted.title) {
+          stats.directHits++;
           return {
             ok: true,
             inStock: extracted.inStock === null ? true : extracted.inStock,
@@ -543,11 +978,11 @@ async function fetchProductUniversal(product) {
       }
     } catch (e) {}
 
-    // 2. ScraperAPI India Residential IP with Automatic Key Rotation & 1 Retry on Shared-IP Limit
+    // LAYER 2: ScraperAPI India Residential IP with Dead-Key Cooldown & Retry
     if (SCRAPER_API_KEYS.length > 0) {
       for (let attempt = 0; attempt < 2; attempt++) {
-        const apiKey = SCRAPER_API_KEYS[keyRotationIndex % SCRAPER_API_KEYS.length];
-        keyRotationIndex++;
+        const apiKey = getNextHealthyKey();
+        if (!apiKey) break;
 
         try {
           const proxyUrl = `https://api.scraperapi.com?api_key=${apiKey}&country_code=in&url=${encodeURIComponent(product.url)}`;
@@ -561,6 +996,7 @@ async function fetchProductUniversal(product) {
 
           const extracted = parseByStore(store, html, pid);
           if (extracted.price || extracted.title || extracted.inStock !== null) {
+            stats.proxyHits++;
             return {
               ok: true,
               inStock: extracted.inStock === null ? true : extracted.inStock,
@@ -573,16 +1009,44 @@ async function fetchProductUniversal(product) {
             };
           }
         } catch (err) {
+          const status = err.response?.status;
           const rawErr = String(err.response?.data || err.message || '');
-          if (rawErr.includes('multiple users connecting') || err.response?.status === 429) {
+          if (status === 401 || status === 403 || rawErr.toLowerCase().includes('exhausted') || rawErr.toLowerCase().includes('limit')) {
+            markKeyCooldown(apiKey, 24, `HTTP ${status || 'Quota Limit'}`);
+            continue;
+          }
+          if (rawErr.includes('multiple users connecting') || status === 429) {
             await sleep(9000);
             continue;
           }
-          return { ok: false, error: `Retrying next cycle (${err.response?.status || 'net'})` };
         }
       }
     }
 
+    // LAYER 3: Optional Backup Proxy Fallback (if BACKUP_PROXY_TEMPLATE is set)
+    if (BACKUP_PROXY_TEMPLATE && BACKUP_PROXY_TEMPLATE.includes('{URL}')) {
+      try {
+        const backupUrl = BACKUP_PROXY_TEMPLATE.replace('{URL}', encodeURIComponent(product.url));
+        const bRes = await axios.get(backupUrl, { timeout: 30000 });
+        const html = String(bRes.data || '');
+        const extracted = parseByStore(store, html, pid);
+        if (extracted.price || extracted.title || extracted.inStock !== null) {
+          stats.proxyHits++;
+          return {
+            ok: true,
+            inStock: extracted.inStock === null ? true : extracted.inStock,
+            title: extracted.title,
+            price: extracted.price,
+            mrp: extracted.mrp,
+            image: extracted.image,
+            offers: extracted.offers,
+            source: 'Backup Proxy'
+          };
+        }
+      } catch (e) {}
+    }
+
+    stats.failedChecks++;
     return { ok: false, error: 'Queued for next cycle' };
   });
 }
@@ -602,444 +1066,732 @@ async function safeUpdateProduct(id, updates) {
 }
 
 // =========================================================================
-// CONTINUOUS 24x7 QUEUE WORKER
+// BULK IMPORT / AUTO-SEED HELPER
+// =========================================================================
+async function importProductsList(itemsList) {
+  const { data: existing } = await supabase.from('tracked_products').select('url, pincode');
+  const existingSet = new Set((existing || []).map(x => `${x.url}|${x.pincode}`));
+
+  let added = 0;
+  let skipped = 0;
+  const rowsToInsert = [];
+
+  for (const item of itemsList) {
+    const parsed = detectAndCleanUrl(item.url);
+    if (!parsed) {
+      skipped++;
+      continue;
+    }
+    const pin = String(item.pincode || DEFAULT_PINCODE).trim();
+    const key = `${parsed.clean}|${pin}`;
+    if (existingSet.has(key)) {
+      skipped++;
+      continue;
+    }
+    existingSet.add(key);
+
+    const validMode = item.mode === 'PRICE' && Number(item.target_price) > 0 ? 'PRICE' : 'STOCK';
+    rowsToInsert.push({
+      name: (item.name || '').trim() || `${parsed.store} Product`,
+      url: parsed.clean,
+      pid: parsed.pid || null,
+      lid: parsed.lid || null,
+      pincode: pin,
+      mode: validMode,
+      target_price: validMode === 'PRICE' ? Number(item.target_price) : null,
+      status: 'CHECKING',
+      alert_sent: false,
+      active: true
+    });
+  }
+
+  if (rowsToInsert.length > 0) {
+    for (let i = 0; i < rowsToInsert.length; i += 25) {
+      const chunk = rowsToInsert.slice(i, i + 25);
+      const { error } = await supabase.from('tracked_products').insert(chunk);
+      if (!error) added += chunk.length;
+    }
+  }
+
+  return { added, skipped, total: itemsList.length };
+}
+
+async function autoSeedIfEmpty() {
+  try {
+    const { count, error } = await supabase
+      .from('tracked_products')
+      .select('*', { count: 'exact', head: true });
+    if (!error && count === 0 && PRELOADED_PRODUCTS.length > 0) {
+      const res = await importProductsList(PRELOADED_PRODUCTS);
+      console.log(`🌱 Auto-seeded ${res.added} verified products into Supabase!`);
+    }
+  } catch (e) {
+    console.error('Seed check error:', e.message);
+  }
+}
+
+// =========================================================================
+// CONTINUOUS 24x7 SELF-HEALING QUEUE WORKER + WATCHDOG + BATCH SUPPORT
 // =========================================================================
 let isRunning = false;
+let scanStartedAt = 0;
 let scanRequested = false;
 
-async function checkAllProducts() {
-  if (isRunning) {
-    scanRequested = true;
+async function processSingleProduct(p) {
+  const store = getStoreFromUrl(p.url);
+  const res = await fetchProductUniversal(p);
+  const nowIso = new Date().toISOString();
+
+  if (!res.ok) {
+    await safeUpdateProduct(p.id, {
+      last_checked_at: nowIso,
+      error_message: res.error
+    });
+    console.log(`⏳ [${store}] [${p.pincode}] ${p.name}: ${res.error}`);
     return;
   }
+
+  const livePrice = res.price || p.last_price || null;
+  const prevLowest = Number(p.lowest_price) || 0;
+  const newLowest = livePrice && (!prevLowest || livePrice < prevLowest) ? livePrice : prevLowest || livePrice;
+  const offersJoined = res.offers && res.offers.length > 0 ? res.offers.join(' | ') : null;
+
+  const updates = {
+    last_checked_at: nowIso,
+    error_message: null,
+    last_price: livePrice,
+    last_mrp: res.mrp || p.last_mrp,
+    lowest_price: newLowest,
+    offers_text: offersJoined
+  };
+
+  if (res.image && !p.image_url) updates.image_url = res.image;
+  if (res.title && (!p.name || p.name.endsWith('Product'))) {
+    updates.name = res.title;
+  }
+
+  if (!res.inStock) {
+    updates.status = 'OUT_OF_STOCK';
+    updates.alert_sent = false;
+  } else {
+    if (p.mode === 'PRICE') {
+      const targetP = Number(p.target_price) || 0;
+      if (livePrice && livePrice <= targetP) {
+        updates.status = 'PRICE_HIT';
+        if (!p.alert_sent) {
+          updates.alert_sent = true;
+          await sendTelegram(
+            { ...p, ...updates },
+            res,
+            `PRICE DROP ALERT (₹${livePrice.toLocaleString('en-IN')} ≤ ₹${targetP.toLocaleString('en-IN')})!`
+          );
+        }
+      } else {
+        updates.status = 'WAITING_PRICE';
+        updates.alert_sent = false;
+      }
+    } else {
+      updates.status = 'IN_STOCK';
+      if (!p.alert_sent) {
+        updates.alert_sent = true;
+        await sendTelegram(
+          { ...p, ...updates },
+          res,
+          'STOCK AA GAYA HAI! JALDI ORDER KAREIN!'
+        );
+      }
+    }
+  }
+
+  await safeUpdateProduct(p.id, updates);
+  console.log(`✅ [${store}] [${p.pincode}] ${updates.name || p.name} | ${updates.status} | ₹${updates.last_price || '-'}`);
+}
+
+async function checkAllProducts(batchLimit = 0) {
+  if (isRunning && Date.now() - scanStartedAt > 15 * 60 * 1000) {
+    console.warn('⚠️ Watchdog reset stuck scan lock!');
+    isRunning = false;
+  }
+
+  if (isRunning) {
+    scanRequested = true;
+    return 0;
+  }
   isRunning = true;
+  scanStartedAt = Date.now();
+  let scannedCount = 0;
 
   try {
     do {
       scanRequested = false;
-      const { data: products, error } = await supabase
+      const cycleStart = Date.now();
+      let query = supabase
         .from('tracked_products')
         .select('*')
         .eq('active', true)
-        .order('created_at', { ascending: false });
+        .order('last_checked_at', { ascending: true, nullsFirst: true });
 
+      if (batchLimit > 0) {
+        query = query.limit(batchLimit);
+      }
+
+      const { data: products, error } = await query;
       if (error || !products || products.length === 0) break;
 
       for (const p of products) {
-        const store = getStoreFromUrl(p.url);
-        const res = await fetchProductUniversal(p);
-        const nowIso = new Date().toISOString();
-
-        if (!res.ok) {
-          await safeUpdateProduct(p.id, {
-            last_checked_at: nowIso,
-            error_message: res.error
-          });
-          console.log(`⏳ [${store}] [${p.pincode}] ${p.name}: ${res.error}`);
-          continue;
-        }
-
-        const livePrice = res.price || p.last_price || null;
-        const prevLowest = Number(p.lowest_price) || 0;
-        const newLowest = livePrice && (!prevLowest || livePrice < prevLowest) ? livePrice : prevLowest || livePrice;
-        const offersJoined = res.offers && res.offers.length > 0 ? res.offers.join(' | ') : null;
-
-        const updates = {
-          last_checked_at: nowIso,
-          error_message: null,
-          last_price: livePrice,
-          last_mrp: res.mrp || p.last_mrp,
-          lowest_price: newLowest,
-          offers_text: offersJoined
-        };
-
-        if (res.image && !p.image_url) updates.image_url = res.image;
-        if (res.title && (!p.name || p.name.endsWith('Product'))) {
-          updates.name = res.title;
-        }
-
-        if (!res.inStock) {
-          updates.status = 'OUT_OF_STOCK';
-          updates.alert_sent = false;
-        } else {
-          if (p.mode === 'PRICE') {
-            const targetP = Number(p.target_price) || 0;
-            if (livePrice && livePrice <= targetP) {
-              updates.status = 'PRICE_HIT';
-              if (!p.alert_sent) {
-                updates.alert_sent = true;
-                await sendTelegram(
-                  { ...p, ...updates },
-                  res,
-                  `PRICE DROP ALERT (₹${livePrice.toLocaleString('en-IN')} ≤ ₹${targetP.toLocaleString('en-IN')})!`
-                );
-              }
-            } else {
-              updates.status = 'WAITING_PRICE';
-              updates.alert_sent = false;
-            }
-          } else {
-            updates.status = 'IN_STOCK';
-            if (!p.alert_sent) {
-              updates.alert_sent = true;
-              await sendTelegram(
-                { ...p, ...updates },
-                res,
-                'STOCK AA GAYA HAI! JALDI ORDER KAREIN!'
-              );
-            }
-          }
-        }
-
-        await safeUpdateProduct(p.id, updates);
-        console.log(`✅ [${store}] [${p.pincode}] ${updates.name || p.name} | ${updates.status} | ₹${updates.last_price || '-'}`);
+        await processSingleProduct(p);
+        scannedCount++;
       }
-    } while (scanRequested);
+
+      stats.totalScansCompleted++;
+      stats.lastScanAt = new Date().toISOString();
+      stats.lastScanDurationSec = Math.round((Date.now() - cycleStart) / 1000);
+    } while (scanRequested && batchLimit === 0);
   } catch (e) {
     console.error('Loop error:', e.message);
   } finally {
     isRunning = false;
   }
+  return scannedCount;
 }
 
-setInterval(checkAllProducts, CHECK_INTERVAL_SEC * 1000);
+if (!IS_SERVERLESS) {
+  setInterval(() => checkAllProducts(0), CHECK_INTERVAL_SEC * 1000);
+}
 
 // =========================================================================
-// ALL-IN-ONE DASHBOARD (AMAZON + FLIPKART + MYNTRA + NYKAA)
+// TELEGRAM BOT INTERACTIVE COMMAND LISTENER (/status, /scan, /list, /add, /seed)
 // =========================================================================
-const HTML = [
-  '<!DOCTYPE html>',
-  '<html lang="en">',
-  '<head>',
-  '  <meta charset="UTF-8" />',
-  '  <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
-  '  <title>Multi-Store Sniper 24x7</title>',
-  '  <script src="https://cdn.tailwindcss.com"></script>',
-  '</head>',
-  '<body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8">',
-  '  <div class="max-w-5xl mx-auto">',
-  '    <div class="flex flex-wrap items-center justify-between gap-4 mb-6 border-b border-slate-800 pb-4">',
-  '      <div>',
-  '        <div class="flex items-center gap-2.5 flex-wrap">',
-  '          <span class="h-3 w-3 rounded-full bg-emerald-500 animate-pulse"></span>',
-  '          <h1 class="text-xl md:text-2xl font-bold text-blue-400">Multi-Store Sniper 24×7</h1>',
-  '        </div>',
-  '        <p class="text-xs text-slate-400 mt-1">Amazon • Flipkart • Myntra • Nykaa — Stock & Target Price Monitoring + Auto Telegram Alert</p>',
-  '      </div>',
-  '      <div class="flex flex-wrap gap-2">',
-  '        <button type="button" id="scanBtn" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Scan Now</button>',
-  '        <button type="button" id="testBtn" class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Test Telegram</button>',
-  '        <button type="button" id="logoutBtn" class="bg-slate-800 hover:bg-slate-700 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm cursor-pointer">Logout</button>',
-  '      </div>',
-  '    </div>',
-  '',
-  '    <!-- Login Box -->',
-  '    <div id="loginBox" class="max-w-sm mx-auto bg-slate-900 border border-slate-800 rounded-xl p-6 mt-10 hidden">',
-  '      <h2 class="text-lg font-semibold mb-1">Admin Login</h2>',
-  '      <p class="text-xs text-slate-400 mb-3">Password: <code class="text-blue-400">admin123</code></p>',
-  '      <input type="password" id="pwd" placeholder="Enter Password" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm mb-3 text-white focus:outline-none focus:border-blue-500" />',
-  '      <button type="button" id="loginBtn" class="w-full bg-blue-600 hover:bg-blue-500 active:scale-95 transition py-2.5 rounded-lg text-sm font-medium cursor-pointer">Login</button>',
-  '      <p id="loginErr" class="text-rose-400 text-xs mt-2"></p>',
-  '    </div>',
-  '',
-  '    <!-- Main App -->',
-  '    <div id="appBox" class="hidden">',
-  '      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 mb-6 shadow-lg">',
-  '        <h2 class="text-base font-semibold mb-4 text-slate-200">+ Naya Product Track Karein (Amazon / Flipkart / Myntra / Nykaa)</h2>',
-  '        <form id="addForm" class="grid grid-cols-1 md:grid-cols-12 gap-3">',
-  '          <div class="md:col-span-6">',
-  '            <label class="text-xs text-slate-400">Product Link (Amazon, Flipkart, Myntra, Nykaa) *</label>',
-  '            <input type="url" id="url" required placeholder="https://www.amazon.in/... or flipkart / myntra / nykaa" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500" />',
-  '          </div>',
-  '          <div class="md:col-span-2">',
-  '            <label class="text-xs text-slate-400">Pin Code *</label>',
-  '            <input type="text" id="pincode" required maxlength="6" pattern="[0-9]{6}" value="462023" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500" />',
-  '          </div>',
-  '          <div class="md:col-span-4">',
-  '            <label class="text-xs text-slate-400">Alert Condition *</label>',
-  '            <select id="mode" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500">',
-  '              <option value="STOCK">1. Stock Alert (Stock Aane Par)</option>',
-  '              <option value="PRICE">2. Target Price (₹ Kam Hone Par)</option>',
-  '            </select>',
-  '          </div>',
-  '          <div id="priceDiv" class="md:col-span-4 hidden">',
-  '            <label class="text-xs text-emerald-400">Target Max Price (₹) *</label>',
-  '            <input type="number" id="targetPrice" min="1" placeholder="e.g. 800" class="w-full bg-slate-950 border border-emerald-500/50 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none" />',
-  '          </div>',
-  '          <div id="nameDiv" class="md:col-span-12">',
-  '            <label class="text-xs text-slate-400">Product Name (Optional - Auto Detect Hoga)</label>',
-  '            <input type="text" id="name" placeholder="Auto detect from store" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500" />',
-  '          </div>',
-  '          <div class="md:col-span-12 flex justify-end">',
-  '            <button type="submit" id="submitBtn" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition px-6 py-2.5 rounded-lg text-sm font-medium cursor-pointer">Tracking List Mein Jodein</button>',
-  '          </div>',
-  '        </form>',
-  '      </div>',
-  '',
-  '      <div class="flex items-center justify-between mb-3">',
-  '        <h2 class="text-base font-semibold text-slate-200">Active Tracking List (Auto-Refreshing)</h2>',
-  '        <button type="button" id="refreshBtn" class="text-xs bg-slate-800 hover:bg-slate-700 active:scale-95 transition px-3 py-1.5 rounded cursor-pointer">Refresh List</button>',
-  '      </div>',
-  '      <div id="list" class="space-y-3"></div>',
-  '    </div>',
-  '  </div>',
-  '',
-  '  <script>',
-  '    (function() {',
-  '      var token = localStorage.getItem("fk_pass") || "";',
-  '',
-  '      function byId(id) { return document.getElementById(id); }',
-  '',
-  '      function showLogin(msg) {',
-  '        byId("appBox").classList.add("hidden");',
-  '        byId("loginBox").classList.remove("hidden");',
-  '        byId("loginErr").textContent = msg || "";',
-  '      }',
-  '',
-  '      function showApp() {',
-  '        byId("loginBox").classList.add("hidden");',
-  '        byId("appBox").classList.remove("hidden");',
-  '      }',
-  '',
-  '      function api(url, opts) {',
-  '        opts = opts || {};',
-  '        opts.headers = Object.assign({}, opts.headers || {}, {',
-  '          "Authorization": "Bearer " + token,',
-  '          "Content-Type": "application/json"',
-  '        });',
-  '        return fetch(url, opts);',
-  '      }',
-  '',
-  '      function escHtml(s) {',
-  '        return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");',
-  '      }',
-  '',
-  '      function getStoreBadge(url) {',
-  '        var u = String(url || "").toLowerCase();',
-  '        if (u.indexOf("amazon.") !== -1 || u.indexOf("amzn.") !== -1) {',
-  '          return "<span class=\\"px-2 py-0.5 text-xs font-semibold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30\\">AMAZON</span>";',
-  '        }',
-  '        if (u.indexOf("myntra.") !== -1) {',
-  '          return "<span class=\\"px-2 py-0.5 text-xs font-semibold rounded bg-pink-500/20 text-pink-300 border border-pink-500/30\\">MYNTRA</span>";',
-  '        }',
-  '        if (u.indexOf("nykaa.") !== -1) {',
-  '          return "<span class=\\"px-2 py-0.5 text-xs font-semibold rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30\\">NYKAA</span>";',
-  '        }',
-  '        return "<span class=\\"px-2 py-0.5 text-xs font-semibold rounded bg-blue-500/20 text-blue-300 border border-blue-500/30\\">FLIPKART</span>";',
-  '      }',
-  '',
-  '      function toggleInputs() {',
-  '        var m = byId("mode").value;',
-  '        var pDiv = byId("priceDiv");',
-  '        var pIn = byId("targetPrice");',
-  '        if (m === "PRICE") {',
-  '          pDiv.classList.remove("hidden");',
-  '          pIn.required = true;',
-  '          byId("nameDiv").className = "md:col-span-8";',
-  '        } else {',
-  '          pDiv.classList.add("hidden");',
-  '          pIn.required = false;',
-  '          byId("nameDiv").className = "md:col-span-12";',
-  '        }',
-  '      }',
-  '',
-  '      function doLogin() {',
-  '        var val = byId("pwd").value.trim();',
-  '        if (!val) { byId("loginErr").textContent = "Password enter karein"; return; }',
-  '        token = val;',
-  '        byId("loginBtn").textContent = "Logging in...";',
-  '        api("/api/products").then(function(res) {',
-  '          byId("loginBtn").textContent = "Login";',
-  '          if (res.ok) {',
-  '            localStorage.setItem("fk_pass", token);',
-  '            showApp();',
-  '            loadList();',
-  '          } else {',
-  '            token = "";',
-  '            byId("loginErr").textContent = "Wrong Password! (Default: admin123)";',
-  '          }',
-  '        }).catch(function() {',
-  '          byId("loginBtn").textContent = "Login";',
-  '          byId("loginErr").textContent = "Network error, dubara try karein";',
-  '        });',
-  '      }',
-  '',
-  '      function logout() {',
-  '        localStorage.removeItem("fk_pass");',
-  '        token = "";',
-  '        byId("pwd").value = "";',
-  '        showLogin("");',
-  '      }',
-  '',
-  '      function forceCheck() {',
-  '        if (!token) { showLogin("Pehle login karein"); return; }',
-  '        var btn = byId("scanBtn");',
-  '        btn.textContent = "Scanning...";',
-  '        api("/api/scan-now", { method: "POST" }).finally(function() {',
-  '          setTimeout(function() {',
-  '            btn.textContent = "Scan Now";',
-  '            loadList();',
-  '          }, 5000);',
-  '        });',
-  '      }',
-  '',
-  '      function testTg() {',
-  '        if (!token) { showLogin("Pehle login karein"); return; }',
-  '        var btn = byId("testBtn");',
-  '        btn.textContent = "Sending...";',
-  '        api("/api/test-telegram", { method: "POST" }).then(function(res) {',
-  '          btn.textContent = "Test Telegram";',
-  '          alert(res.ok ? "✅ Telegram Alert Sent!" : "❌ Failed - Check Bot Permissions");',
-  '        }).catch(function() {',
-  '          btn.textContent = "Test Telegram";',
-  '          alert("❌ Network Error");',
-  '        });',
-  '      }',
-  '',
-  '      function loadList() {',
-  '        if (!token) { showLogin(""); return; }',
-  '        api("/api/products").then(function(res) {',
-  '          if (!res.ok) {',
-  '            localStorage.removeItem("fk_pass");',
-  '            token = "";',
-  '            showLogin("Session expired, dubara login karein");',
-  '            return null;',
-  '          }',
-  '          showApp();',
-  '          return res.json();',
-  '        }).then(function(items) {',
-  '          if (!items) return;',
-  '          var box = byId("list");',
-  '          if (!items.length) {',
-  '            box.innerHTML = "<div class=\\"text-center py-8 text-slate-500 text-sm bg-slate-900 border border-slate-800 rounded-xl\\">Abhi koi product add nahi hai. Upar Amazon, Flipkart, Myntra ya Nykaa ka link daal kar add karein.</div>";',
-  '            return;',
-  '          }',
-  '          var out = "";',
-  '          for (var i = 0; i < items.length; i++) {',
-  '            var p = items[i];',
-  '            var storeBadge = getStoreBadge(p.url);',
-  '            var statusBadge = "<span class=\\"px-2.5 py-0.5 text-xs rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30\\">" + escHtml(p.status) + "</span>";',
-  '            if (p.status === "IN_STOCK" || p.status === "PRICE_HIT") {',
-  '              statusBadge = "<span class=\\"px-2.5 py-0.5 text-xs rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold\\">" + escHtml(p.status) + " ✅</span>";',
-  '            } else if (p.status === "OUT_OF_STOCK") {',
-  '              statusBadge = "<span class=\\"px-2.5 py-0.5 text-xs rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30\\">OUT OF STOCK</span>";',
-  '            } else if (p.status === "WAITING_PRICE") {',
-  '              statusBadge = "<span class=\\"px-2.5 py-0.5 text-xs rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30\\">In Stock (Waiting ≤ ₹" + escHtml(p.target_price) + ")</span>";',
-  '            }',
-  '',
-  '            var targetTag = "<span class=\\"px-2 py-0.5 text-xs rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20\\">Mode: Stock Alert</span>";',
-  '            if (p.mode === "PRICE") {',
-  '              targetTag = "<span class=\\"px-2 py-0.5 text-xs rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20\\">Target Price: ≤ ₹" + escHtml(p.target_price) + "</span>";',
-  '            }',
-  '',
-  '            var thumb = p.image_url',
-  '              ? "<img src=\\"" + escHtml(p.image_url) + "\\" class=\\"w-14 h-14 object-contain bg-white rounded-lg p-1 shrink-0\\" />"',
-  '              : "<div class=\\"w-14 h-14 bg-slate-800 rounded-lg flex items-center justify-center text-xs text-slate-500 shrink-0\\">ITEM</div>";',
-  '',
-  '            var offersHtml = p.offers_text',
-  '              ? "<div class=\\"text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1 mt-1.5\\">🎁 <b>Offers:</b> " + escHtml(p.offers_text) + "</div>"',
-  '              : "";',
-  '',
-  '            var errLine = p.error_message',
-  '              ? "<div class=\\"text-xs text-slate-400 mt-1\\">⏳ " + escHtml(p.error_message) + "</div>"',
-  '              : "";',
-  '',
-  '            var priceStr = p.last_price ? "₹" + Number(p.last_price).toLocaleString("en-IN") : "-";',
-  '            var mrpStr = p.last_mrp ? "₹" + Number(p.last_mrp).toLocaleString("en-IN") : "-";',
-  '            var lowStr = p.lowest_price ? "₹" + Number(p.lowest_price).toLocaleString("en-IN") : "-";',
-  '            var timeStr = p.last_checked_at ? new Date(p.last_checked_at).toLocaleTimeString("en-IN") : "Checking...";',
-  '',
-  '            out += "<div class=\\"bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4\\">" +',
-  '              "<div class=\\"flex items-start gap-3.5\\">" + thumb +',
-  '                "<div class=\\"space-y-1.5\\">" +',
-  '                  "<div class=\\"flex items-center gap-2 flex-wrap\\">" +',
-  '                    storeBadge +',
-  '                    "<a href=\\"" + escHtml(p.url) + "\\" target=\\"_blank\\" class=\\"font-semibold text-slate-100 hover:text-blue-400\\">" + escHtml(p.name) + "</a>" +',
-  '                    statusBadge + targetTag +',
-  '                  "</div>" +',
-  '                  "<div class=\\"text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1\\">" +',
-  '                    "<span>📍 PIN: <b class=\\"text-slate-200\\">" + escHtml(p.pincode) + "</b></span>" +',
-  '                    "<span>💰 Live Price: <b class=\\"text-slate-100\\">" + priceStr + "</b></span>" +',
-  '                    "<span>🏷️ MRP: <b class=\\"text-slate-400\\">" + mrpStr + "</b></span>" +',
-  '                    "<span>📉 Lowest: <b class=\\"text-blue-300\\">" + lowStr + "</b></span>" +',
-  '                    "<span>🕒 " + timeStr + "</span>" +',
-  '                  "</div>" + offersHtml + errLine +',
-  '                "</div>" +',
-  '              "</div>" +',
-  '              "<div class=\\"flex items-center gap-2 shrink-0 self-end md:self-center\\">" +',
-  '                "<button type=\\"button\\" data-action=\\"toggle\\" data-id=\\"" + escHtml(p.id) + "\\" data-active=\\"" + (!p.active) + "\\" class=\\"action-btn px-3 py-1.5 text-xs rounded bg-slate-800 hover:bg-slate-700 cursor-pointer\\">" + (p.active ? "Pause" : "Resume") + "</button>" +',
-  '                "<button type=\\"button\\" data-action=\\"delete\\" data-id=\\"" + escHtml(p.id) + "\\" class=\\"action-btn px-3 py-1.5 text-xs rounded bg-rose-950 text-rose-300 border border-rose-800/40 cursor-pointer\\">Delete</button>" +',
-  '              "</div>" +',
-  '            "</div>";',
-  '          }',
-  '          box.innerHTML = out;',
-  '        }).catch(function() {',
-  '          showLogin("Network error, dubara try karein");',
-  '        });',
-  '      }',
-  '',
-  '      byId("loginBtn").addEventListener("click", doLogin);',
-  '      byId("pwd").addEventListener("keydown", function(e) { if (e.key === "Enter") doLogin(); });',
-  '      byId("logoutBtn").addEventListener("click", logout);',
-  '      byId("scanBtn").addEventListener("click", forceCheck);',
-  '      byId("testBtn").addEventListener("click", testTg);',
-  '      byId("refreshBtn").addEventListener("click", loadList);',
-  '      byId("mode").addEventListener("change", toggleInputs);',
-  '',
-  '      byId("list").addEventListener("click", function(e) {',
-  '        var btn = e.target.closest(".action-btn");',
-  '        if (!btn) return;',
-  '        var id = btn.getAttribute("data-id");',
-  '        var action = btn.getAttribute("data-action");',
-  '        if (action === "toggle") {',
-  '          var active = btn.getAttribute("data-active") === "true";',
-  '          api("/api/products/" + id, { method: "PATCH", body: JSON.stringify({ active: active }) }).then(loadList);',
-  '        } else if (action === "delete") {',
-  '          api("/api/products/" + id, { method: "DELETE" }).then(loadList);',
-  '        }',
-  '      });',
-  '',
-  '      byId("addForm").addEventListener("submit", function(e) {',
-  '        e.preventDefault();',
-  '        var sBtn = byId("submitBtn");',
-  '        sBtn.textContent = "Adding...";',
-  '        var body = {',
-  '          url: byId("url").value,',
-  '          pincode: byId("pincode").value,',
-  '          mode: byId("mode").value,',
-  '          targetPrice: byId("targetPrice").value,',
-  '          name: byId("name").value',
-  '        };',
-  '        api("/api/products", { method: "POST", body: JSON.stringify(body) }).then(function(res) {',
-  '          sBtn.textContent = "Tracking List Mein Jodein";',
-  '          if (res.ok) {',
-  '            byId("url").value = "";',
-  '            byId("name").value = "";',
-  '            byId("targetPrice").value = "";',
-  '            loadList();',
-  '            setTimeout(loadList, 5500);',
-  '          } else {',
-  '            res.json().then(function(d) { alert(d.error || "Error adding product"); });',
-  '          }',
-  '        }).catch(function() {',
-  '          sBtn.textContent = "Tracking List Mein Jodein";',
-  '          alert("Network error");',
-  '        });',
-  '      });',
-  '',
-  '      if (token) { loadList(); } else { showLogin(""); }',
-  '      setInterval(function() { if (token) loadList(); }, 8000);',
-  '    })();',
-  '  </script>',
-  '</body>',
-  '</html>'
-].join('\n');
+let lastTgUpdateId = 0;
+
+async function handleTelegramMessage(msg) {
+  if (!msg || !msg.text) return;
+  const text = msg.text.trim();
+  const fromChat = msg.chat.id;
+
+  if (text.startsWith('/status')) {
+    const { count } = await supabase.from('tracked_products').select('*', { count: 'exact', head: true }).eq('active', true);
+    const now = Date.now();
+    const activeKeys = SCRAPER_API_KEYS.filter(k => (deadKeysUntil.get(k) || 0) <= now).length;
+    const uptimeMin = Math.round(process.uptime() / 60);
+    await sendTelegramRaw(
+      `📊 *Sniper v7.0 Lifetime Status*
+
+` +
+      `🟢 *Uptime:* ${uptimeMin} mins
+` +
+      `📦 *Active Products:* ${count || 0}
+` +
+      `🔑 *Healthy Scraper Keys:* ${activeKeys}/${SCRAPER_API_KEYS.length}
+` +
+      `🔄 *Total Scans:* ${stats.totalScansCompleted}
+` +
+      `⚡ *Direct vs Proxy Hits:* ${stats.directHits} / ${stats.proxyHits}
+` +
+      `🕒 *Last Scan:* ${stats.lastScanAt ? new Date(stats.lastScanAt).toLocaleTimeString('en-IN') : 'Running...'}`,
+      fromChat
+    );
+  } else if (text.startsWith('/scan')) {
+    checkAllProducts(IS_SERVERLESS ? 6 : 0);
+    await sendTelegramRaw('🚀 *Full Scan Started!* Naya stock ya price drop milte hi alert aayega.', fromChat);
+  } else if (text.startsWith('/seed')) {
+    const res = await importProductsList(PRELOADED_PRODUCTS);
+    checkAllProducts(IS_SERVERLESS ? 6 : 0);
+    await sendTelegramRaw(`🌱 *Preloaded Catalog Synced!*
+Added: ${res.added} | Already Existed: ${res.skipped}`, fromChat);
+  } else if (text.startsWith('/list')) {
+    const { data } = await supabase.from('tracked_products').select('name, url, last_price, target_price, status').eq('active', true).limit(15);
+    if (!data || !data.length) {
+      await sendTelegramRaw('Abhi koi active product nahi hai. `/seed` bhej kar 52 products load karein.', fromChat);
+    } else {
+      const lines = data.map((p, i) => `${i + 1}. [${getStoreFromUrl(p.url)}] ${p.name.slice(0, 32)} — ₹${p.last_price || '?'} (Target: ₹${p.target_price || 'Stock'})`).join('
+');
+      await sendTelegramRaw(`📋 *Top Active Products (Latest 15):*
+
+${lines}`, fromChat);
+    }
+  } else if (text.startsWith('/add ')) {
+    const parts = text.replace('/add ', '').trim().split(/\s+/);
+    const url = parts[0];
+    const target = parts[1] ? Number(parts[1]) : null;
+    const parsed = detectAndCleanUrl(url);
+    if (!parsed) {
+      await sendTelegramRaw('❌ Sahi Amazon, Flipkart, Myntra ya Nykaa product link bhejein.
+Example: `/add https://www.flipkart.com/... 299`', fromChat);
+    } else {
+      const res = await importProductsList([{ url: parsed.clean, mode: target ? 'PRICE' : 'STOCK', target_price: target }]);
+      checkAllProducts(1);
+      await sendTelegramRaw(`✅ *Product Added!* (${parsed.store})
+Added: ${res.added} | Target: ${target ? '₹' + target : 'Stock Alert'}`, fromChat);
+    }
+  }
+}
+
+async function pollTelegramCommands() {
+  if (!ENABLE_TG_COMMANDS || !BOT_TOKEN || IS_SERVERLESS) return;
+  try {
+    const r = await axios.get(`https://api.telegram.org/bot${BOT_TOKEN}/getUpdates`, {
+      params: { offset: lastTgUpdateId + 1, timeout: 10 },
+      timeout: 15000
+    });
+    const updates = r.data?.result || [];
+    for (const u of updates) {
+      lastTgUpdateId = Math.max(lastTgUpdateId, u.update_id);
+      await handleTelegramMessage(u.message || u.channel_post);
+    }
+  } catch (e) {
+  } finally {
+    setTimeout(pollTelegramCommands, 3000);
+  }
+}
 
 // =========================================================================
-// API ROUTES
+// ALL-IN-ONE DASHBOARD (FIXED SESSION HANDLING + 52 PRESETS + BULK IMPORT)
+// =========================================================================
+const HTML = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Store Sniper v7.0 (24x7 Lifetime)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen p-4 md:p-8">
+  <div class="max-w-5xl mx-auto">
+    <div class="flex flex-wrap items-center justify-between gap-4 mb-6 border-b border-slate-800 pb-4">
+      <div>
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <span class="h-3 w-3 rounded-full bg-emerald-500 animate-pulse"></span>
+          <h1 class="text-xl md:text-2xl font-bold text-blue-400">Multi-Store Sniper v7.0 — 24×7 Lifetime</h1>
+        </div>
+        <p class="text-xs text-slate-400 mt-1">Amazon • Flipkart • Myntra • Nykaa — Auto-Healing Scraper + 52 Direct Product URLs + Telegram Bot</p>
+      </div>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" id="seedBtn" class="bg-purple-600 hover:bg-purple-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Load 52 Preset Items</button>
+        <button type="button" id="scanBtn" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Scan Now</button>
+        <button type="button" id="testBtn" class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Test Telegram</button>
+        <button type="button" id="logoutBtn" class="bg-slate-800 hover:bg-slate-700 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm cursor-pointer">Logout</button>
+      </div>
+    </div>
+
+    <!-- Login Box -->
+    <div id="loginBox" class="max-w-sm mx-auto bg-slate-900 border border-slate-800 rounded-xl p-6 mt-10 hidden">
+      <h2 class="text-lg font-semibold mb-1">Admin Login</h2>
+      <p class="text-xs text-slate-400 mb-3">Password: <code class="text-blue-400">admin123</code></p>
+      <input type="password" id="pwd" placeholder="Enter Password" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2.5 text-sm mb-3 text-white focus:outline-none focus:border-blue-500" />
+      <button type="button" id="loginBtn" class="w-full bg-blue-600 hover:bg-blue-500 active:scale-95 transition py-2.5 rounded-lg text-sm font-medium cursor-pointer">Login</button>
+      <p id="loginErr" class="text-rose-400 text-xs mt-2"></p>
+    </div>
+
+    <!-- Main App -->
+    <div id="appBox" class="hidden">
+      <div id="healthBar" class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6"></div>
+
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 mb-6 shadow-lg">
+        <div class="flex items-center justify-between mb-4">
+          <h2 class="text-base font-semibold text-slate-200">+ Naya Product Track Karein</h2>
+          <button type="button" id="toggleBulkBtn" class="text-xs bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-600/30 px-3 py-1.5 rounded-lg cursor-pointer">Bulk Paste Links (Multi-URL)</button>
+        </div>
+
+        <form id="addForm" class="grid grid-cols-1 md:grid-cols-12 gap-3">
+          <div class="md:col-span-6">
+            <label class="text-xs text-slate-400">Product Link (Amazon, Flipkart, Myntra, Nykaa) *</label>
+            <input type="url" id="url" required placeholder="https://www.amazon.in/dp/... or flipkart / myntra / nykaa" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500" />
+          </div>
+          <div class="md:col-span-2">
+            <label class="text-xs text-slate-400">Pin Code *</label>
+            <input type="text" id="pincode" required maxlength="6" pattern="[0-9]{6}" value="462023" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500" />
+          </div>
+          <div class="md:col-span-4">
+            <label class="text-xs text-slate-400">Alert Condition *</label>
+            <select id="mode" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500">
+              <option value="STOCK">1. Stock Alert (Stock Aane Par)</option>
+              <option value="PRICE">2. Target Price (₹ Kam Hone Par)</option>
+            </select>
+          </div>
+          <div id="priceDiv" class="md:col-span-4 hidden">
+            <label class="text-xs text-emerald-400">Target Max Price (₹) *</label>
+            <input type="number" id="targetPrice" min="1" placeholder="e.g. 350" class="w-full bg-slate-950 border border-emerald-500/50 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none" />
+          </div>
+          <div id="nameDiv" class="md:col-span-12">
+            <label class="text-xs text-slate-400">Product Name (Optional - Auto Detect Hoga)</label>
+            <input type="text" id="name" placeholder="Auto detect from store" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm mt-1 text-white focus:outline-none focus:border-blue-500" />
+          </div>
+          <div class="md:col-span-12 flex justify-end">
+            <button type="submit" id="submitBtn" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition px-6 py-2.5 rounded-lg text-sm font-medium cursor-pointer">Tracking List Mein Jodein</button>
+          </div>
+        </form>
+
+        <div id="bulkBox" class="hidden mt-4 pt-4 border-t border-slate-800">
+          <label class="text-xs text-slate-300 block mb-1">Ek saath multiple links paste karein (Har line mein: <code>URL</code> ya <code>URL | TargetPrice | Name</code>)</label>
+          <textarea id="bulkText" rows="5" placeholder="https://www.flipkart.com/x/p/x?pid=MSCDZCUUM2FBMGZC | 309 | Nivea Lotion&#10;https://www.amazon.in/dp/B00NW7NTTW | 320 | Nivea Amazon" class="w-full bg-slate-950 border border-slate-700 rounded-lg p-3 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"></textarea>
+          <div class="flex justify-end mt-2">
+            <button type="button" id="bulkSubmitBtn" class="bg-indigo-600 hover:bg-indigo-500 px-5 py-2 rounded-lg text-xs font-semibold cursor-pointer">Import All Links</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-base font-semibold text-slate-200">Active Tracking List (Auto-Refreshing)</h2>
+        <button type="button" id="refreshBtn" class="text-xs bg-slate-800 hover:bg-slate-700 active:scale-95 transition px-3 py-1.5 rounded cursor-pointer">Refresh List</button>
+      </div>
+      <div id="list" class="space-y-3"></div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      var token = localStorage.getItem("fk_pass") || "";
+      function byId(id) { return document.getElementById(id); }
+
+      function showLogin(msg) {
+        byId("appBox").classList.add("hidden");
+        byId("loginBox").classList.remove("hidden");
+        byId("loginErr").textContent = msg || "";
+      }
+
+      function showApp() {
+        byId("loginBox").classList.add("hidden");
+        byId("appBox").classList.remove("hidden");
+      }
+
+      function api(url, opts) {
+        opts = opts || {};
+        opts.headers = Object.assign({}, opts.headers || {}, {
+          "Authorization": "Bearer " + token,
+          "Content-Type": "application/json"
+        });
+        return fetch(url, opts);
+      }
+
+      function escHtml(s) {
+        return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function getStoreBadge(url) {
+        var u = String(url || "").toLowerCase();
+        if (u.indexOf("amazon.") !== -1 || u.indexOf("amzn.") !== -1) {
+          return '<span class="px-2 py-0.5 text-xs font-semibold rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">AMAZON</span>';
+        }
+        if (u.indexOf("myntra.") !== -1) {
+          return '<span class="px-2 py-0.5 text-xs font-semibold rounded bg-pink-500/20 text-pink-300 border border-pink-500/30">MYNTRA</span>';
+        }
+        if (u.indexOf("nykaa.") !== -1) {
+          return '<span class="px-2 py-0.5 text-xs font-semibold rounded bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-500/30">NYKAA</span>';
+        }
+        return '<span class="px-2 py-0.5 text-xs font-semibold rounded bg-blue-500/20 text-blue-300 border border-blue-500/30">FLIPKART</span>';
+      }
+
+      function toggleInputs() {
+        var m = byId("mode").value;
+        var pDiv = byId("priceDiv");
+        var pIn = byId("targetPrice");
+        if (m === "PRICE") {
+          pDiv.classList.remove("hidden");
+          pIn.required = true;
+          byId("nameDiv").className = "md:col-span-8";
+        } else {
+          pDiv.classList.add("hidden");
+          pIn.required = false;
+          byId("nameDiv").className = "md:col-span-12";
+        }
+      }
+
+      function loadHealth() {
+        if (!token) return;
+        api("/api/health").then(function(r) { return r.ok ? r.json() : null; }).then(function(h) {
+          if (!h) return;
+          byId("healthBar").innerHTML =
+            '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Uptime</div><div class="text-sm font-bold text-emerald-400">' + h.uptimeMinutes + ' mins (24×7)</div></div>' +
+            '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Healthy Scraper Keys</div><div class="text-sm font-bold text-blue-400">' + h.healthyKeys + ' / ' + h.totalKeys + ' Active</div></div>' +
+            '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Total Scans Done</div><div class="text-sm font-bold text-purple-400">' + h.stats.totalScansCompleted + ' Cycles</div></div>' +
+            '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Direct / Proxy Hits</div><div class="text-sm font-bold text-amber-400">' + h.stats.directHits + ' / ' + h.stats.proxyHits + '</div></div>';
+        }).catch(function() {});
+      }
+
+      function doLogin() {
+        var val = byId("pwd").value.trim();
+        if (!val) { byId("loginErr").textContent = "Password enter karein"; return; }
+        token = val;
+        byId("loginBtn").textContent = "Logging in...";
+        api("/api/products").then(function(res) {
+          byId("loginBtn").textContent = "Login";
+          if (res.ok) {
+            localStorage.setItem("fk_pass", token);
+            showApp();
+            loadList();
+            loadHealth();
+          } else if (res.status === 401) {
+            token = "";
+            byId("loginErr").textContent = "Wrong Password! (Default: admin123)";
+          } else {
+            byId("loginErr").textContent = "Server error (" + res.status + "), dubara try karein";
+          }
+        }).catch(function() {
+          byId("loginBtn").textContent = "Login";
+          byId("loginErr").textContent = "Network error, dubara try karein";
+        });
+      }
+
+      function logout() {
+        localStorage.removeItem("fk_pass");
+        token = "";
+        byId("pwd").value = "";
+        showLogin("");
+      }
+
+      function forceCheck() {
+        if (!token) return;
+        var btn = byId("scanBtn");
+        btn.textContent = "Scanning...";
+        api("/api/scan-now", { method: "POST" }).finally(function() {
+          setTimeout(function() {
+            btn.textContent = "Scan Now";
+            loadList();
+            loadHealth();
+          }, 4000);
+        });
+      }
+
+      function seedPreset() {
+        if (!token) return;
+        var btn = byId("seedBtn");
+        btn.textContent = "Loading 52...";
+        api("/api/seed-presets", { method: "POST" }).then(function(r) { return r.json(); }).then(function(d) {
+          btn.textContent = "Load 52 Preset Items";
+          alert("✅ Added: " + d.added + " | Already Existed: " + d.skipped);
+          loadList();
+        }).catch(function() {
+          btn.textContent = "Load 52 Preset Items";
+        });
+      }
+
+      function testTg() {
+        if (!token) return;
+        var btn = byId("testBtn");
+        btn.textContent = "Sending...";
+        api("/api/test-telegram", { method: "POST" }).then(function(res) {
+          btn.textContent = "Test Telegram";
+          alert(res.ok ? "✅ Telegram Alert Sent!" : "❌ Failed - Check Bot Permissions");
+        }).catch(function() {
+          btn.textContent = "Test Telegram";
+          alert("❌ Network Error");
+        });
+      }
+
+      function loadList() {
+        if (!token) { showLogin(""); return; }
+        api("/api/products").then(function(res) {
+          if (res.status === 401) {
+            localStorage.removeItem("fk_pass");
+            token = "";
+            showLogin("Wrong password, dubara login karein");
+            return null;
+          }
+          if (!res.ok) {
+            return null;
+          }
+          showApp();
+          return res.json();
+        }).then(function(items) {
+          if (!items) return;
+          var box = byId("list");
+          if (!items.length) {
+            box.innerHTML = '<div class="text-center py-8 text-slate-500 text-sm bg-slate-900 border border-slate-800 rounded-xl">Abhi koi product add nahi hai. Upar "Load 52 Preset Items" dabayein ya link paste karein.</div>';
+            return;
+          }
+          var out = "";
+          for (var i = 0; i < items.length; i++) {
+            var p = items[i];
+            var storeBadge = getStoreBadge(p.url);
+            var statusBadge = '<span class="px-2.5 py-0.5 text-xs rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">' + escHtml(p.status) + '</span>';
+            if (p.status === "IN_STOCK" || p.status === "PRICE_HIT") {
+              statusBadge = '<span class="px-2.5 py-0.5 text-xs rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">' + escHtml(p.status) + ' ✅</span>';
+            } else if (p.status === "OUT_OF_STOCK") {
+              statusBadge = '<span class="px-2.5 py-0.5 text-xs rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30">OUT OF STOCK</span>';
+            } else if (p.status === "WAITING_PRICE") {
+              statusBadge = '<span class="px-2.5 py-0.5 text-xs rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30">In Stock (Waiting ≤ ₹' + escHtml(p.target_price) + ')</span>';
+            }
+
+            var targetTag = '<span class="px-2 py-0.5 text-xs rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">Mode: Stock Alert</span>';
+            if (p.mode === "PRICE") {
+              targetTag = '<span class="px-2 py-0.5 text-xs rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">Target Price: ≤ ₹' + escHtml(p.target_price) + '</span>';
+            }
+
+            var thumb = p.image_url
+              ? '<img src="' + escHtml(p.image_url) + '" class="w-14 h-14 object-contain bg-white rounded-lg p-1 shrink-0" />'
+              : '<div class="w-14 h-14 bg-slate-800 rounded-lg flex items-center justify-center text-xs text-slate-500 shrink-0">ITEM</div>';
+
+            var offersHtml = p.offers_text
+              ? '<div class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded px-2.5 py-1 mt-1.5">🎁 <b>Offers:</b> ' + escHtml(p.offers_text) + '</div>'
+              : '';
+
+            var errLine = p.error_message
+              ? '<div class="text-xs text-slate-400 mt-1">⏳ ' + escHtml(p.error_message) + '</div>'
+              : '';
+
+            var priceStr = p.last_price ? "₹" + Number(p.last_price).toLocaleString("en-IN") : "-";
+            var mrpStr = p.last_mrp ? "₹" + Number(p.last_mrp).toLocaleString("en-IN") : "-";
+            var lowStr = p.lowest_price ? "₹" + Number(p.lowest_price).toLocaleString("en-IN") : "-";
+            var timeStr = p.last_checked_at ? new Date(p.last_checked_at).toLocaleTimeString("en-IN") : "Checking...";
+
+            out += '<div class="bg-slate-900 border border-slate-800 rounded-xl p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">' +
+              '<div class="flex items-start gap-3.5">' + thumb +
+                '<div class="space-y-1.5">' +
+                  '<div class="flex items-center gap-2 flex-wrap">' +
+                    storeBadge +
+                    '<a href="' + escHtml(p.url) + '" target="_blank" class="font-semibold text-slate-100 hover:text-blue-400">' + escHtml(p.name) + '</a>' +
+                    statusBadge + targetTag +
+                  '</div>' +
+                  '<div class="text-xs text-slate-400 flex flex-wrap gap-x-4 gap-y-1">' +
+                    '<span>📍 PIN: <b class="text-slate-200">' + escHtml(p.pincode) + '</b></span>' +
+                    '<span>💰 Live Price: <b class="text-slate-100">' + priceStr + '</b></span>' +
+                    '<span>🏷️ MRP: <b class="text-slate-400">' + mrpStr + '</b></span>' +
+                    '<span>📉 Lowest: <b class="text-blue-300">' + lowStr + '</b></span>' +
+                    '<span>🕒 ' + timeStr + '</span>' +
+                  '</div>' + offersHtml + errLine +
+                '</div>' +
+              '</div>' +
+              '<div class="flex items-center gap-2 shrink-0 self-end md:self-center">' +
+                '<button type="button" data-action="toggle" data-id="' + escHtml(p.id) + '" data-active="' + (!p.active) + '" class="action-btn px-3 py-1.5 text-xs rounded bg-slate-800 hover:bg-slate-700 cursor-pointer">' + (p.active ? "Pause" : "Resume") + '</button>' +
+                '<button type="button" data-action="delete" data-id="' + escHtml(p.id) + '" class="action-btn px-3 py-1.5 text-xs rounded bg-rose-950 text-rose-300 border border-rose-800/40 cursor-pointer">Delete</button>' +
+              '</div>' +
+            '</div>';
+          }
+          box.innerHTML = out;
+        }).catch(function() {
+          // Do not clear saved token on temporary network hiccup
+        });
+      }
+
+      byId("loginBtn").addEventListener("click", doLogin);
+      byId("pwd").addEventListener("keydown", function(e) { if (e.key === "Enter") doLogin(); });
+      byId("logoutBtn").addEventListener("click", logout);
+      byId("scanBtn").addEventListener("click", forceCheck);
+      byId("seedBtn").addEventListener("click", seedPreset);
+      byId("testBtn").addEventListener("click", testTg);
+      byId("refreshBtn").addEventListener("click", function() { loadList(); loadHealth(); });
+      byId("mode").addEventListener("change", toggleInputs);
+      byId("toggleBulkBtn").addEventListener("click", function() {
+        byId("bulkBox").classList.toggle("hidden");
+      });
+
+      byId("bulkSubmitBtn").addEventListener("click", function() {
+        var raw = byId("bulkText").value.trim();
+        if (!raw) return;
+        var lines = raw.split(/
++/).map(function(l) { return l.trim(); }).filter(Boolean);
+        var items = lines.map(function(line) {
+          var parts = line.split("|").map(function(s) { return s.trim(); });
+          return {
+            url: parts[0],
+            target_price: parts[1] ? Number(parts[1]) : null,
+            mode: parts[1] ? "PRICE" : "STOCK",
+            name: parts[2] || "",
+            pincode: byId("pincode").value || "462023"
+          };
+        });
+        api("/api/products/bulk", { method: "POST", body: JSON.stringify({ items: items }) })
+          .then(function(r) { return r.json(); })
+          .then(function(d) {
+            alert("✅ Imported: " + d.added + " | Skipped/Duplicate: " + d.skipped);
+            byId("bulkText").value = "";
+            loadList();
+          });
+      });
+
+      byId("list").addEventListener("click", function(e) {
+        var btn = e.target.closest(".action-btn");
+        if (!btn) return;
+        var id = btn.getAttribute("data-id");
+        var action = btn.getAttribute("data-action");
+        if (action === "toggle") {
+          var active = btn.getAttribute("data-active") === "true";
+          api("/api/products/" + id, { method: "PATCH", body: JSON.stringify({ active: active }) }).then(loadList);
+        } else if (action === "delete") {
+          api("/api/products/" + id, { method: "DELETE" }).then(loadList);
+        }
+      });
+
+      byId("addForm").addEventListener("submit", function(e) {
+        e.preventDefault();
+        var sBtn = byId("submitBtn");
+        sBtn.textContent = "Adding...";
+        var body = {
+          url: byId("url").value,
+          pincode: byId("pincode").value,
+          mode: byId("mode").value,
+          targetPrice: byId("targetPrice").value,
+          name: byId("name").value
+        };
+        api("/api/products", { method: "POST", body: JSON.stringify(body) }).then(function(res) {
+          sBtn.textContent = "Tracking List Mein Jodein";
+          if (res.ok) {
+            byId("url").value = "";
+            byId("name").value = "";
+            byId("targetPrice").value = "";
+            loadList();
+            setTimeout(loadList, 5000);
+          } else {
+            res.json().then(function(d) { alert(d.error || "Error adding product"); });
+          }
+        }).catch(function() {
+          sBtn.textContent = "Tracking List Mein Jodein";
+          alert("Network error");
+        });
+      });
+
+      if (token) { showApp(); loadList(); loadHealth(); } else { showLogin(""); }
+      setInterval(function() { if (token) { loadList(); loadHealth(); } }, 10000);
+    })();
+  </script>
+</body>
+</html>`;
+
+// =========================================================================
+// API ROUTES (24x7 CRON TRIGGER, TELEGRAM WEBHOOK, BULK IMPORT & PRESETS)
 // =========================================================================
 app.get('/', (req, res) => res.type('html').send(HTML));
-app.get('/ping', (req, res) => res.send('OK - Multi-Store Sniper 24x7 Active'));
+app.get('/ping', (req, res) => res.json({ status: 'OK', version: '7.0.0', uptimeSec: Math.round(process.uptime()), isRunning }));
+
+// External Cron Endpoint (Works on both Render & Vercel batch mode)
+app.get('/api/cron-scan', async (req, res) => {
+  const key = req.query.key || req.headers['x-cron-key'];
+  if (key !== CRON_SECRET && key !== ADMIN_PASSWORD) {
+    return res.status(401).json({ error: 'Unauthorized Cron Key' });
+  }
+  const batch = Number(req.query.batch) || (IS_SERVERLESS ? 5 : 0);
+  if (IS_SERVERLESS) {
+    const scanned = await checkAllProducts(batch);
+    return res.json({ ok: true, mode: 'serverless-batch', scanned, stats });
+  }
+  checkAllProducts(0);
+  res.json({ ok: true, mode: 'always-on', triggered: true, isRunning, stats });
+});
+
+// Optional Telegram Webhook endpoint (for Serverless / Vercel)
+app.post('/api/telegram-webhook', async (req, res) => {
+  try {
+    const u = req.body;
+    if (u && (u.message || u.channel_post)) {
+      await handleTelegramMessage(u.message || u.channel_post);
+    }
+  } catch (e) {}
+  res.json({ ok: true });
+});
+
+app.get('/api/health', checkAuth, (req, res) => {
+  const now = Date.now();
+  const healthyKeys = SCRAPER_API_KEYS.filter(k => (deadKeysUntil.get(k) || 0) <= now).length;
+  res.json({
+    uptimeMinutes: Math.round(process.uptime() / 60),
+    isRunning,
+    healthyKeys,
+    totalKeys: SCRAPER_API_KEYS.length,
+    preloadedCount: PRELOADED_PRODUCTS.length,
+    stats
+  });
+});
 
 app.get('/api/products', checkAuth, async (req, res) => {
   const { data, error } = await supabase.from('tracked_products').select('*').order('created_at', { ascending: false });
@@ -1048,8 +1800,22 @@ app.get('/api/products', checkAuth, async (req, res) => {
 });
 
 app.post('/api/scan-now', checkAuth, async (req, res) => {
-  checkAllProducts();
+  checkAllProducts(IS_SERVERLESS ? 6 : 0);
   res.json({ started: true });
+});
+
+app.post('/api/seed-presets', checkAuth, async (req, res) => {
+  const result = await importProductsList(PRELOADED_PRODUCTS);
+  checkAllProducts(IS_SERVERLESS ? 6 : 0);
+  res.json(result);
+});
+
+app.post('/api/products/bulk', checkAuth, async (req, res) => {
+  const items = Array.isArray(req.body?.items) ? req.body.items : [];
+  if (!items.length) return res.status(400).json({ error: 'Koi valid item nahi mila' });
+  const result = await importProductsList(items);
+  checkAllProducts(IS_SERVERLESS ? 6 : 0);
+  res.json(result);
 });
 
 app.post('/api/products', checkAuth, async (req, res) => {
@@ -1078,7 +1844,7 @@ app.post('/api/products', checkAuth, async (req, res) => {
   }]);
 
   if (error) return res.status(500).json({ error: error.message });
-  checkAllProducts();
+  checkAllProducts(1);
   res.json({ success: true });
 });
 
@@ -1098,19 +1864,25 @@ app.delete('/api/products/:id', checkAuth, async (req, res) => {
 
 app.post('/api/test-telegram', checkAuth, async (req, res) => {
   const r = await sendTelegram(
-    { name: 'Test Product', pincode: '462023', url: 'https://www.flipkart.com/apple-iphone-17-lavender-256-gb/p/itm6eb39da622cdd?pid=MOBHFN6YKGBPYJZD' },
+    { name: 'Nivea Cocoa Nourish Oil in Lotion (400 ml)', pincode: DEFAULT_PINCODE, url: 'https://www.flipkart.com/x/p/x?pid=MSCDZCUUM2FBMGZC' },
     {
-      title: 'Apple iPhone 17 (Lavender, 256 GB)',
-      price: 82900,
-      mrp: 89900,
-      offers: ['🎟️ Coupon: ₹4000 Instant Bank Discount', 'Special Price: Get extra ₹3000 off']
+      title: 'Nivea Cocoa Nourish Oil in Lotion (400 ml)',
+      price: 309,
+      mrp: 565,
+      offers: ['45% Off Special Price', 'Extra 5% Cashback on Axis Bank Card']
     },
-    'MULTI-STORE SNIPER ALERT!'
+    'MULTI-STORE SNIPER v7.0 ALERT!'
   );
   res.status(r.ok ? 200 : 500).json(r);
 });
 
-app.listen(PORT, () => {
-  console.log(`🚀 Multi-Store Sniper Live on Port ${PORT}`);
-  checkAllProducts();
-});
+if (!IS_SERVERLESS) {
+  app.listen(PORT, async () => {
+    console.log(`🚀 Multi-Store Sniper v7.0 Lifetime Live on Port ${PORT}`);
+    await autoSeedIfEmpty();
+    checkAllProducts(0);
+    pollTelegramCommands();
+  });
+}
+
+module.exports = app;
