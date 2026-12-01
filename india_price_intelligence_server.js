@@ -2622,6 +2622,44 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       </div>
 
       <!-- Filter Bar -->
+      <!-- Add Product Box (Stock Alert or Target Price) -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-white">+ Add Product (Stock Alert ya Target Price)</h2>
+          <span class="text-[11px] text-slate-400">Flipkart • Amazon • Myntra • Nykaa • Shopsy</span>
+        </div>
+        <form id="addProdForm" class="grid grid-cols-1 md:grid-cols-12 gap-2.5 text-xs">
+          <div class="md:col-span-5">
+            <label class="text-[11px] text-slate-400">Product URL *</label>
+            <input type="url" id="newUrl" required placeholder="https://www.amazon.in/dp/... or flipkart / myntra / nykaa / shopsy" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white mt-1" />
+          </div>
+          <div class="md:col-span-2">
+            <label class="text-[11px] text-slate-400">Pin Code *</label>
+            <input type="text" id="newPin" required maxlength="6" pattern="[0-9]{6}" value="462023" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white mt-1" />
+          </div>
+          <div class="md:col-span-3">
+            <label class="text-[11px] text-slate-400">Alert Mode *</label>
+            <select id="newMode" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white mt-1">
+              <option value="PRICE">Target Price (₹ Kam Hone Par)</option>
+              <option value="STOCK">Stock Alert (Stock Aane Par)</option>
+            </select>
+          </div>
+          <div id="newTargetWrap" class="md:col-span-2">
+            <label class="text-[11px] text-emerald-400">Target ₹ *</label>
+            <input type="number" id="newTarget" min="1" placeholder="e.g. 299" class="w-full bg-slate-950 border border-emerald-500/40 rounded-lg px-2.5 py-2 text-white mt-1" />
+          </div>
+          <div class="md:col-span-9">
+            <label class="text-[11px] text-slate-400">Product Name (Optional)</label>
+            <input type="text" id="newName" placeholder="Optional custom name" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white mt-1" />
+          </div>
+          <div class="md:col-span-3 flex items-end">
+            <button type="submit" id="addProdBtn" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white font-semibold py-2 px-3 rounded-lg cursor-pointer">Add Product</button>
+          </div>
+        </form>
+        <div id="addProdStatus" class="text-xs text-emerald-300"></div>
+      </div>
+
+      <!-- Filter Bar -->
       <div id="filterBar" class="flex flex-wrap items-center gap-3">
         <select id="merchantFilter" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white">
           <option value="all">All Platforms (99)</option>
@@ -2782,6 +2820,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
               '</div>' +
             '</div>' +
             '<div class="flex flex-wrap items-center gap-2">' +
+              '<select id="mode-' + esc(p.sku) + '" class="bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs text-sky-300">' +
+                '<option value="PRICE"' + (p.mode === "PRICE" ? " selected" : "") + '>Price ₹</option>' +
+                '<option value="STOCK"' + (p.mode === "STOCK" ? " selected" : "") + '>Stock</option>' +
+              '</select>' +
               '<div class="flex items-center bg-slate-950 border border-slate-700 rounded overflow-hidden">' +
                 '<span class="px-2 text-xs text-emerald-400">₹</span>' +
                 '<input type="number" id="tgt-' + esc(p.sku) + '" value="' + esc(p.target_price || "") + '" placeholder="Target" class="w-20 bg-transparent px-1.5 py-1 text-xs text-white" />' +
@@ -2860,9 +2902,10 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
         var act = btn.getAttribute("data-act");
         if (act === "save-tgt") {
           var val = Number(byId("tgt-" + sku).value);
+          var selMode = byId("mode-" + sku) ? byId("mode-" + sku).value : (val > 0 ? "PRICE" : "STOCK");
           api("/api/products/" + encodeURIComponent(sku), {
             method: "PATCH",
-            body: JSON.stringify({ target_price: val > 0 ? val : null, mode: val > 0 ? "PRICE" : "STOCK" })
+            body: JSON.stringify({ target_price: val > 0 ? val : null, mode: selMode })
           }).then(refreshAll);
         } else if (act === "rescan") {
           api("/api/products/" + encodeURIComponent(sku) + "/rescan", { method: "POST" }).then(refreshAll);
@@ -2870,6 +2913,47 @@ const DASHBOARD_HTML = `<!DOCTYPE html>
       }
       byId("productsView").addEventListener("click", handleRowClick);
       byId("dealsView").addEventListener("click", handleRowClick);
+
+      byId("newMode").addEventListener("change", function() {
+        var isPrice = byId("newMode").value === "PRICE";
+        byId("newTargetWrap").classList.toggle("hidden", !isPrice);
+        byId("newTarget").required = isPrice;
+      });
+
+      byId("addProdForm").addEventListener("submit", function(e) {
+        e.preventDefault();
+        var modeVal = byId("newMode").value;
+        var tgtVal = modeVal === "PRICE" ? Number(byId("newTarget").value) : null;
+        if (modeVal === "PRICE" && (!tgtVal || tgtVal <= 0)) {
+          byId("addProdStatus").textContent = "Target Price (₹) sahi dalein.";
+          return;
+        }
+        byId("addProdBtn").textContent = "Adding...";
+        api("/api/products", {
+          method: "POST",
+          body: JSON.stringify({
+            url: byId("newUrl").value.trim(),
+            pincode: byId("newPin").value.trim() || "462023",
+            mode: modeVal,
+            target_price: tgtVal,
+            name: byId("newName").value.trim()
+          })
+        }).then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); }).then(function(res) {
+          byId("addProdBtn").textContent = "Add Product";
+          if (res.ok) {
+            byId("addProdStatus").textContent = "✅ Added (" + (res.d.product?.sku || "") + ") — Mode: " + modeVal;
+            byId("newUrl").value = "";
+            byId("newName").value = "";
+            byId("newTarget").value = "";
+            refreshAll();
+          } else {
+            byId("addProdStatus").textContent = "❌ " + (res.d.error || "Failed to add");
+          }
+        }).catch(function() {
+          byId("addProdBtn").textContent = "Add Product";
+          byId("addProdStatus").textContent = "❌ Network error";
+        });
+      });
 
       if (token) { refreshAll(); } else { showLogin(""); }
       setInterval(function() { if (token) refreshAll(); }, 10000);
@@ -2957,6 +3041,62 @@ app.post('/api/products/:sku/rescan', checkAuth, async (req, res) => {
   if (idx === -1) return res.status(404).json({ error: 'Product not found' });
   productsState[idx] = await evaluateProduct(productsState[idx]);
   res.json({ ok: true, product: productsState[idx] });
+});
+
+app.post('/api/products', checkAuth, async (req, res) => {
+  const rawUrl = String(req.body?.url || '').trim();
+  const parsed = detectAndCleanUrl(rawUrl);
+  if (!parsed) {
+    return res.status(400).json({ error: 'Sahi Flipkart, Amazon, Myntra, Nykaa ya Shopsy link dalein' });
+  }
+  const pin = /^\d{6}$/.test(String(req.body?.pincode || '').trim()) ? String(req.body.pincode).trim() : DEFAULT_PINCODE;
+  const mode = req.body?.mode === 'STOCK' ? 'STOCK' : 'PRICE';
+  const targetPrice = mode === 'PRICE' && Number(req.body?.target_price) > 0 ? Math.round(Number(req.body.target_price)) : null;
+  if (mode === 'PRICE' && !targetPrice) {
+    return res.status(400).json({ error: 'Target Price mode ke liye valid target_price (₹) zaroori hai' });
+  }
+
+  const skuNum = productsState.length + 1;
+  const sku = `IDR-CUSTOM-${skuNum}-${parsed.store}`;
+  const customName = String(req.body?.name || '').trim() || `${parsed.store} Tracked Product`;
+
+  const newProd = {
+    id: sku,
+    sku,
+    merchant: parsed.merchant,
+    category: 'Custom Added',
+    name: customName,
+    variant: '',
+    url: parsed.clean,
+    url_type: isDirectProductUrl(parsed.clean) ? 'direct_product' : 'search_or_landing',
+    pid: parsed.pid || null,
+    pincode: pin,
+    mode,
+    target_price: targetPrice,
+    current_price: null,
+    previous_price: null,
+    lowest_price: null,
+    mrp_inr: null,
+    reference_price_inr: null,
+    in_stock: true,
+    status: 'CHECKING',
+    source: 'Pending Check',
+    confidence: 'Unverified',
+    last_checked_at: null,
+    last_error: null,
+    last_alerted_price: null,
+    active: true
+  };
+
+  productsState.unshift(newProd);
+  await persistProductToPg(newProd);
+
+  // Immediately run evaluation on the newly added item so status/price updates quickly
+  const evaluated = await evaluateProduct(newProd);
+  const idx = productsState.findIndex(x => x.sku === sku);
+  if (idx !== -1) productsState[idx] = evaluated;
+
+  res.json({ ok: true, product: productsState[idx] || evaluated });
 });
 
 app.post('/api/settings', checkAuth, (req, res) => {
