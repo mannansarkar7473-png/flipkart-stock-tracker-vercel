@@ -1124,7 +1124,7 @@ let isRunning = false;
 let scanStartedAt = 0;
 let scanRequested = false;
 
-async function processSingleProduct(p) {
+async function processSingleProduct(p, forceNotify = false) {
   const store = getStoreFromUrl(p.url);
   const res = await fetchProductUniversal(p);
   const nowIso = new Date().toISOString();
@@ -1135,7 +1135,7 @@ async function processSingleProduct(p) {
       error_message: res.error
     });
     console.log(`⏳ [${store}] [${p.pincode}] ${p.name}: ${res.error}`);
-    return;
+    return null;
   }
 
   const livePrice = res.price || p.last_price || null;
@@ -1165,7 +1165,7 @@ async function processSingleProduct(p) {
       const targetP = Number(p.target_price) || 0;
       if (livePrice && livePrice <= targetP) {
         updates.status = 'PRICE_HIT';
-        if (!p.alert_sent) {
+        if (!p.alert_sent || forceNotify) {
           updates.alert_sent = true;
           await sendTelegram(
             { ...p, ...updates },
@@ -1176,10 +1176,17 @@ async function processSingleProduct(p) {
       } else {
         updates.status = 'WAITING_PRICE';
         updates.alert_sent = false;
+        if (forceNotify && livePrice) {
+          await sendTelegram(
+            { ...p, ...updates },
+            res,
+            `LIVE SCAN UPDATE (Current: ₹${livePrice.toLocaleString('en-IN')} | Target: ₹${targetP.toLocaleString('en-IN')})`
+          );
+        }
       }
     } else {
       updates.status = 'IN_STOCK';
-      if (!p.alert_sent) {
+      if (!p.alert_sent || forceNotify) {
         updates.alert_sent = true;
         await sendTelegram(
           { ...p, ...updates },
@@ -1192,9 +1199,10 @@ async function processSingleProduct(p) {
 
   await safeUpdateProduct(p.id, updates);
   console.log(`✅ [${store}] [${p.pincode}] ${updates.name || p.name} | ${updates.status} | ₹${updates.last_price || '-'}`);
+  return { ...p, ...updates };
 }
 
-async function checkAllProducts(batchLimit = 0) {
+async function checkAllProducts(batchLimit = 0, forceNotify = false) {
   if (isRunning && Date.now() - scanStartedAt > 15 * 60 * 1000) {
     console.warn('⚠️ Watchdog reset stuck scan lock!');
     isRunning = false;
@@ -1226,7 +1234,7 @@ async function checkAllProducts(batchLimit = 0) {
       if (error || !products || products.length === 0) break;
 
       for (const p of products) {
-        await processSingleProduct(p);
+        await processSingleProduct(p, forceNotify);
         scannedCount++;
       }
 
@@ -1342,7 +1350,8 @@ const HTML = `<!DOCTYPE html>
       </div>
       <div class="flex flex-wrap gap-2">
         <button type="button" id="seedBtn" class="bg-purple-600 hover:bg-purple-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Load 52 Preset Items</button>
-        <button type="button" id="scanBtn" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Scan Now</button>
+        <button type="button" id="scanBtn" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Scan Now (Live TG)</button>
+        <button type="button" id="sendAllBtn" class="bg-amber-600 hover:bg-amber-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Send All List to TG</button>
         <button type="button" id="testBtn" class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Test Telegram</button>
         <button type="button" id="logoutBtn" class="bg-slate-800 hover:bg-slate-700 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm cursor-pointer">Logout</button>
       </div>
@@ -1642,6 +1651,18 @@ const HTML = `<!DOCTYPE html>
       byId("pwd").addEventListener("keydown", function(e) { if (e.key === "Enter") doLogin(); });
       byId("logoutBtn").addEventListener("click", logout);
       byId("scanBtn").addEventListener("click", forceCheck);
+      byId("sendAllBtn").addEventListener("click", function() {
+        if (!token) return;
+        var b = byId("sendAllBtn");
+        b.textContent = "Sending All...";
+        api("/api/send-all-telegram", { method: "POST" }).then(function(r) { return r.json(); }).then(function(d) {
+          b.textContent = "Send All List to TG";
+          alert("✅ " + (d.totalProducts || 0) + " products Telegram par bhej diye gaye!");
+        }).catch(function() {
+          b.textContent = "Send All List to TG";
+          alert("❌ Error sending list");
+        });
+      });
       byId("seedBtn").addEventListener("click", seedPreset);
       byId("testBtn").addEventListener("click", testTg);
       byId("refreshBtn").addEventListener("click", function() { loadList(); loadHealth(); });
@@ -1653,7 +1674,7 @@ const HTML = `<!DOCTYPE html>
       byId("bulkSubmitBtn").addEventListener("click", function() {
         var raw = byId("bulkText").value.trim();
         if (!raw) return;
-        var lines = raw.split(/\r?\n+/).map(function(l) { return l.trim(); }).filter(Boolean);
+        var lines = raw.split(/\\r?\\n+/).map(function(l) { return l.trim(); }).filter(Boolean);
         var items = lines.map(function(line) {
           var parts = line.split("|").map(function(s) { return s.trim(); });
           return {
@@ -1773,8 +1794,36 @@ app.get('/api/products', checkAuth, async (req, res) => {
 });
 
 app.post('/api/scan-now', checkAuth, async (req, res) => {
-  checkAllProducts(IS_SERVERLESS ? 6 : 0);
-  res.json({ started: true });
+  checkAllProducts(IS_SERVERLESS ? 6 : 0, true);
+  res.json({ started: true, forceNotify: true });
+});
+
+// Send Instant Digest of All Active Products to Telegram in One Click
+app.post('/api/send-all-telegram', checkAuth, async (req, res) => {
+  const { data: products, error } = await supabase
+    .from('tracked_products')
+    .select('*')
+    .eq('active', true)
+    .order('created_at', { ascending: false });
+
+  if (error) return res.status(500).json({ error: error.message });
+  if (!products || !products.length) return res.json({ ok: true, sent: 0 });
+
+  // Send in chunks of 10 products per Telegram message so all 52 products arrive instantly
+  let msgCount = 0;
+  for (let i = 0; i < products.length; i += 10) {
+    const chunk = products.slice(i, i + 10);
+    const lines = chunk.map((p, idx) => {
+      const st = getStoreFromUrl(p.url);
+      const pr = p.last_price ? `₹${Number(p.last_price).toLocaleString('en-IN')}` : 'Checking';
+      const tg = p.target_price ? `₹${Number(p.target_price).toLocaleString('en-IN')}` : 'Stock';
+      return `${i + idx + 1}. *[${st}]* ${p.name.slice(0, 38)}\n   💰 Live: *${pr}* | 🎯 Target: ${tg} | [Open Link](${p.url})`;
+    }).join('\n\n');
+    await sendTelegramRaw(`📦 *ALL TRACKED PRODUCTS REPORT (${i + 1}-${i + chunk.length} of ${products.length})*\n\n${lines}`);
+    msgCount++;
+    await sleep(600);
+  }
+  res.json({ ok: true, totalProducts: products.length, messagesSent: msgCount });
 });
 
 app.post('/api/seed-presets', checkAuth, async (req, res) => {
