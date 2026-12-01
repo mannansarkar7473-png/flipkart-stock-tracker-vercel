@@ -2,7 +2,12 @@ const express = require('express');
 const axios = require('axios');
 const cheerio = require('cheerio');
 const { createClient } = require('@supabase/supabase-js');
-const { Pool } = require('pg');
+let Pool = null;
+try {
+  ({ Pool } = require('pg'));
+} catch (e) {
+  console.warn('ℹ️ Optional pg module not installed; using Supabase/in-memory store.');
+}
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1637,7 +1642,7 @@ const INITIAL_99_PRODUCTS = [
 ];
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
-const pgPool = DATABASE_URL
+const pgPool = (DATABASE_URL && Pool)
   ? new Pool({
       connectionString: DATABASE_URL,
       ssl: DATABASE_URL.includes('localhost') ? false : { rejectUnauthorized: false }
