@@ -524,7 +524,7 @@ async function convertAffiliateLink(originalUrl) {
       return data.data.trim();
     }
     const rawStr = JSON.stringify(data || {});
-    const urlMatch = rawStr.match(/https?:\/\/[^\s"\]+/);
+    const urlMatch = rawStr.match(/https?:\/\/[^\s"\\]+/);
     if (
       urlMatch &&
       urlMatch[0] &&
