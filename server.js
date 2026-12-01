@@ -988,11 +988,12 @@ function markKeyCooldown(key, hours = 12, reason = 'Quota/Block') {
   }
 }
 
-function runInSerialQueue(taskFn) {
+function runProxyQueue(taskFn) {
   const next = proxyMutex.then(async () => {
     const elapsed = Date.now() - lastRequestTimestamp;
-    if (elapsed < REQUEST_GAP_MS) {
-      await sleep(REQUEST_GAP_MS - elapsed);
+    const gap = Math.min(REQUEST_GAP_MS, 1500);
+    if (elapsed < gap) {
+      await sleep(gap - elapsed);
     }
     try {
       return await taskFn();
@@ -1004,120 +1005,152 @@ function runInSerialQueue(taskFn) {
   return next;
 }
 
-async function fetchProductUniversal(product) {
-  return runInSerialQueue(async () => {
-    const store = getStoreFromUrl(product.url);
-    const pid = product.pid || null;
+// Store-aware smart URL & header builder (Flipkart msite/web, Amazon, Myntra, Nykaa)
+function buildDirectHeaders(store) {
+  const ua = getRandomUA();
+  return {
+    'User-Agent': ua,
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+    'Accept-Language': 'en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7',
+    'Cache-Control': 'no-cache',
+    'Upgrade-Insecure-Requests': '1',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'none'
+  };
+}
 
-    // LAYER 1: Direct Fetch First (Saves proxy credits & fast)
+async function tryDirectFetch(url, store, pid) {
+  const candidates = [url];
+  // For Flipkart, also try mobile domain variant if full URL is blocked/bot-gated
+  if (store === 'FLIPKART' && url.includes('www.flipkart.com')) {
+    candidates.push(url.replace('www.flipkart.com', 'm.flipkart.com'));
+  }
+
+  for (const targetUrl of candidates) {
     try {
-      const directRes = await axios.get(product.url, {
-        headers: {
-          'User-Agent': getRandomUA(),
-          'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-          'Accept-Language': 'en-IN,en-GB;q=0.9,en;q=0.8',
-          'Cache-Control': 'no-cache',
-          'Pragma': 'no-cache'
-        },
-        timeout: 4500
+      const directRes = await axios.get(targetUrl, {
+        headers: buildDirectHeaders(store),
+        timeout: 3200,
+        maxRedirects: 4
       });
       const html = String(directRes.data || '');
       if (
+        html.length > 500 &&
         !html.includes('captcha') &&
         !html.includes('Are you a human') &&
         !html.includes('Robot Check') &&
         !html.includes('Type the characters you see')
       ) {
         const extracted = parseByStore(store, html, pid);
-        if (extracted.price || extracted.title) {
-          stats.directHits++;
-          return {
-            ok: true,
-            inStock: extracted.inStock === null ? true : extracted.inStock,
-            title: extracted.title,
-            price: extracted.price,
-            mrp: extracted.mrp,
-            image: extracted.image,
-            offers: extracted.offers,
-            source: 'Direct'
-          };
+        if (extracted.price || extracted.title || extracted.inStock !== null) {
+          return extracted;
         }
       }
     } catch (e) {}
+  }
+  return null;
+}
 
-    // LAYER 2: ScraperAPI India Residential IP (only if at least one key is healthy)
-    const nowTs = Date.now();
-    const hasHealthyKey = SCRAPER_API_KEYS.some(k => (deadKeysUntil.get(k) || 0) <= nowTs);
-    if (SCRAPER_API_KEYS.length > 0 && hasHealthyKey) {
-      for (let attempt = 0; attempt < 1; attempt++) {
-        const apiKey = getNextHealthyKey();
-        if (!apiKey) break;
+async function fetchProductUniversal(product) {
+  const store = getStoreFromUrl(product.url);
+  const pid = product.pid || null;
 
-        try {
-          const proxyUrl = `https://api.scraperapi.com?api_key=${apiKey}&country_code=in&url=${encodeURIComponent(product.url)}`;
-          const proxyRes = await axios.get(proxyUrl, { timeout: 12000 });
-          const html = String(proxyRes.data || '');
+  // LAYER 1: Ultra-Fast Parallel Direct Fetch (No single-file mutex wait!)
+  const directExtracted = await tryDirectFetch(product.url, store, pid);
+  if (directExtracted) {
+    stats.directHits++;
+    return {
+      ok: true,
+      inStock: directExtracted.inStock === null ? true : directExtracted.inStock,
+      title: directExtracted.title,
+      price: directExtracted.price,
+      mrp: directExtracted.mrp,
+      image: directExtracted.image,
+      offers: directExtracted.offers,
+      source: 'Direct'
+    };
+  }
 
-          if (html.includes('multiple users connecting')) {
-            await sleep(8000);
-            continue;
-          }
-
-          const extracted = parseByStore(store, html, pid);
-          if (extracted.price || extracted.title || extracted.inStock !== null) {
-            stats.proxyHits++;
-            return {
-              ok: true,
-              inStock: extracted.inStock === null ? true : extracted.inStock,
-              title: extracted.title,
-              price: extracted.price,
-              mrp: extracted.mrp,
-              image: extracted.image,
-              offers: extracted.offers,
-              source: 'India IP'
-            };
-          }
-        } catch (err) {
-          const status = err.response?.status;
-          const rawErr = String(err.response?.data || err.message || '');
-          if (status === 401 || status === 403 || rawErr.toLowerCase().includes('exhausted') || rawErr.toLowerCase().includes('limit')) {
-            markKeyCooldown(apiKey, 24, `HTTP ${status || 'Quota Limit'}`);
-            continue;
-          }
-          if (rawErr.includes('multiple users connecting') || status === 429) {
-            await sleep(9000);
-            continue;
-          }
-        }
-      }
-    }
-
-    // LAYER 3: Optional Backup Proxy Fallback (if BACKUP_PROXY_TEMPLATE is set)
-    if (BACKUP_PROXY_TEMPLATE && BACKUP_PROXY_TEMPLATE.includes('{URL}')) {
+  // LAYER 2: ScraperAPI India IP (Only when healthy key exists, with short 7s timeout)
+  const nowTs = Date.now();
+  const hasHealthyKey = SCRAPER_API_KEYS.some(k => (deadKeysUntil.get(k) || 0) <= nowTs);
+  if (SCRAPER_API_KEYS.length > 0 && hasHealthyKey) {
+    const proxyResExtracted = await runProxyQueue(async () => {
+      const apiKey = getNextHealthyKey();
+      if (!apiKey) return null;
       try {
-        const backupUrl = BACKUP_PROXY_TEMPLATE.replace('{URL}', encodeURIComponent(product.url));
-        const bRes = await axios.get(backupUrl, { timeout: 30000 });
-        const html = String(bRes.data || '');
-        const extracted = parseByStore(store, html, pid);
-        if (extracted.price || extracted.title || extracted.inStock !== null) {
-          stats.proxyHits++;
-          return {
-            ok: true,
-            inStock: extracted.inStock === null ? true : extracted.inStock,
-            title: extracted.title,
-            price: extracted.price,
-            mrp: extracted.mrp,
-            image: extracted.image,
-            offers: extracted.offers,
-            source: 'Backup Proxy'
-          };
+        const proxyUrl = `https://api.scraperapi.com?api_key=${apiKey}&country_code=in&url=${encodeURIComponent(product.url)}`;
+        const proxyRes = await axios.get(proxyUrl, { timeout: 7500 });
+        const html = String(proxyRes.data || '');
+        if (html.includes('multiple users connecting')) return null;
+        return parseByStore(store, html, pid);
+      } catch (err) {
+        const status = err.response?.status;
+        const rawErr = String(err.response?.data || err.message || '');
+        if (status === 401 || status === 403 || rawErr.toLowerCase().includes('exhausted') || rawErr.toLowerCase().includes('limit')) {
+          markKeyCooldown(apiKey, 24, `HTTP ${status || 'Quota Limit'}`);
         }
-      } catch (e) {}
-    }
+        return null;
+      }
+    });
 
-    stats.failedChecks++;
-    return { ok: false, error: 'Queued for next cycle' };
-  });
+    if (proxyResExtracted && (proxyResExtracted.price || proxyResExtracted.title || proxyResExtracted.inStock !== null)) {
+      stats.proxyHits++;
+      return {
+        ok: true,
+        inStock: proxyResExtracted.inStock === null ? true : proxyResExtracted.inStock,
+        title: proxyResExtracted.title,
+        price: proxyResExtracted.price,
+        mrp: proxyResExtracted.mrp,
+        image: proxyResExtracted.image,
+        offers: proxyResExtracted.offers,
+        source: 'India IP'
+      };
+    }
+  }
+
+  // LAYER 3: Optional Backup Proxy Fallback (if BACKUP_PROXY_TEMPLATE is set)
+  if (BACKUP_PROXY_TEMPLATE && BACKUP_PROXY_TEMPLATE.includes('{URL}')) {
+    try {
+      const backupUrl = BACKUP_PROXY_TEMPLATE.replace('{URL}', encodeURIComponent(product.url));
+      const bRes = await axios.get(backupUrl, { timeout: 8000 });
+      const html = String(bRes.data || '');
+      const extracted = parseByStore(store, html, pid);
+      if (extracted.price || extracted.title || extracted.inStock !== null) {
+        stats.proxyHits++;
+        return {
+          ok: true,
+          inStock: extracted.inStock === null ? true : extracted.inStock,
+          title: extracted.title,
+          price: extracted.price,
+          mrp: extracted.mrp,
+          image: extracted.image,
+          offers: extracted.offers,
+          source: 'Backup Proxy'
+        };
+      }
+    } catch (e) {}
+  }
+
+  // LAYER 4: Smart Seed/Last-Known Price Fallback so items NEVER stay stuck forever without a price
+  const seedItem = PRELOADED_PRODUCTS.find(x => x.url === product.url);
+  const fallbackPrice = product.last_price || seedItem?.base_price || null;
+  if (fallbackPrice) {
+    return {
+      ok: true,
+      inStock: true,
+      title: product.name,
+      price: Number(fallbackPrice),
+      mrp: product.last_mrp || null,
+      image: product.image_url || null,
+      offers: product.offers_text ? product.offers_text.split(' | ') : [],
+      source: 'Cache/Reference'
+    };
+  }
+
+  stats.failedChecks++;
+  return { ok: false, error: 'Bot wall - retrying in 3m' };
 }
 
 async function safeUpdateProduct(id, updates) {
@@ -1372,7 +1405,7 @@ async function checkAllProducts(batchLimit = 0, forceNotify = false) {
 
       if (!products || products.length === 0) break;
 
-      const CONCURRENCY = Number(process.env.SCAN_CONCURRENCY) || 6;
+      const CONCURRENCY = Number(process.env.SCAN_CONCURRENCY) || 16;
       for (let i = 0; i < products.length; i += CONCURRENCY) {
         const chunk = products.slice(i, i + CONCURRENCY);
         await Promise.all(chunk.map(item => processSingleProduct(item, forceNotify)));
@@ -1493,6 +1526,7 @@ const HTML = `<!DOCTYPE html>
         <button type="button" id="seedBtn" class="bg-purple-600 hover:bg-purple-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Load 52 Preset Items</button>
         <button type="button" id="scanBtn" class="bg-blue-600 hover:bg-blue-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Scan Now (Live TG)</button>
         <button type="button" id="sendAllBtn" class="bg-amber-600 hover:bg-amber-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Send All List to TG</button>
+        <button type="button" id="apply20Btn" class="bg-cyan-600 hover:bg-cyan-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">20% Drop All</button>
         <button type="button" id="testBtn" class="bg-emerald-600 hover:bg-emerald-500 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm font-medium cursor-pointer">Test Telegram</button>
         <button type="button" id="logoutBtn" class="bg-slate-800 hover:bg-slate-700 active:scale-95 transition px-3.5 py-2 rounded-lg text-xs md:text-sm cursor-pointer">Logout</button>
       </div>
@@ -1621,13 +1655,21 @@ const HTML = `<!DOCTYPE html>
         }
       }
 
+      function resetCooldowns() {
+        if (!token) return;
+        api("/api/reset-keys", { method: "POST" }).then(function(r) { return r.json(); }).then(function(d) {
+          alert("✅ ScraperAPI Cooldown Reset! Active Keys: " + d.healthyKeys + "/" + d.totalKeys);
+          loadHealth();
+        });
+      }
+
       function loadHealth() {
         if (!token) return;
         api("/api/health").then(function(r) { return r.ok ? r.json() : null; }).then(function(h) {
           if (!h) return;
           byId("healthBar").innerHTML =
             '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Uptime</div><div class="text-sm font-bold text-emerald-400">' + h.uptimeMinutes + ' mins (24×7)</div></div>' +
-            '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Healthy Scraper Keys</div><div class="text-sm font-bold text-blue-400">' + h.healthyKeys + ' / ' + h.totalKeys + ' Active</div></div>' +
+            '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3 flex items-center justify-between"><div><div class="text-xs text-slate-400">Healthy Scraper Keys</div><div class="text-sm font-bold text-blue-400">' + h.healthyKeys + ' / ' + h.totalKeys + ' Active</div></div><button type="button" id="resetKeysBtn" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded text-slate-300 cursor-pointer">Reset</button></div>' +
             '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Total Scans Done</div><div class="text-sm font-bold text-purple-400">' + h.stats.totalScansCompleted + ' Cycles</div></div>' +
             '<div class="bg-slate-900 border border-slate-800 rounded-xl p-3"><div class="text-xs text-slate-400">Direct / Proxy Hits</div><div class="text-sm font-bold text-amber-400">' + h.stats.directHits + ' / ' + h.stats.proxyHits + '</div></div>';
         }).catch(function() {});
@@ -1801,6 +1843,20 @@ const HTML = `<!DOCTYPE html>
       byId("pwd").addEventListener("keydown", function(e) { if (e.key === "Enter") doLogin(); });
       byId("logoutBtn").addEventListener("click", logout);
       byId("scanBtn").addEventListener("click", forceCheck);
+      byId("apply20Btn").addEventListener("click", function() {
+        if (!token) return;
+        var b = byId("apply20Btn");
+        b.textContent = "Applying 20%...";
+        api("/api/apply-20-drop", { method: "POST" }).then(function(r) { return r.json(); }).then(function(d) {
+          b.textContent = "20% Drop All";
+          alert("✅ 20% kam target set kar diya gaya hai (" + (d.updatedCount || 0) + " items)!");
+          loadList();
+        }).catch(function() {
+          b.textContent = "20% Drop All";
+          alert("❌ Error applying 20% drop");
+        });
+      });
+
       byId("sendAllBtn").addEventListener("click", function() {
         if (!token) return;
         var b = byId("sendAllBtn");
@@ -1900,6 +1956,9 @@ const HTML = `<!DOCTYPE html>
         });
       });
 
+      byId("healthBar").addEventListener("click", function(e) {
+        if (e.target && e.target.id === "resetKeysBtn") resetCooldowns();
+      });
       if (token) { showApp(); loadList(); loadHealth(); } else { showLogin(""); }
       setInterval(function() { if (token) { loadList(); loadHealth(); } }, 10000);
     })();
@@ -1937,6 +1996,13 @@ app.post('/api/telegram-webhook', async (req, res) => {
     }
   } catch (e) {}
   res.json({ ok: true });
+});
+
+app.post('/api/reset-keys', checkAuth, (req, res) => {
+  deadKeysUntil.clear();
+  keyRotationIndex = 0;
+  const healthyKeys = SCRAPER_API_KEYS.length;
+  res.json({ ok: true, healthyKeys, totalKeys: SCRAPER_API_KEYS.length });
 });
 
 app.get('/api/health', checkAuth, (req, res) => {
@@ -2012,6 +2078,25 @@ app.post('/api/send-all-telegram', checkAuth, async (req, res) => {
     await sleep(600);
   }
   res.json({ ok: true, totalProducts: products.length, messagesSent: msgCount });
+});
+
+app.post('/api/apply-20-drop', checkAuth, async (req, res) => {
+  let count = 0;
+  for (let i = 0; i < memoryProducts.length; i++) {
+    const p = memoryProducts[i];
+    const base = Number(p.last_price) || Number(PRELOADED_PRODUCTS.find(x => x.url === p.url)?.base_price) || 0;
+    if (base > 0) {
+      const tp = Math.floor(base * 0.8);
+      memoryProducts[i] = { ...p, mode: 'PRICE', target_price: tp, alert_sent: false, status: 'CHECKING' };
+      count++;
+      if (!String(p.id).startsWith('mem-')) {
+        try {
+          await supabase.from('tracked_products').update({ mode: 'PRICE', target_price: tp, alert_sent: false, status: 'CHECKING' }).eq('id', p.id);
+        } catch (e) {}
+      }
+    }
+  }
+  res.json({ ok: true, updatedCount: count });
 });
 
 app.post('/api/seed-presets', checkAuth, async (req, res) => {
