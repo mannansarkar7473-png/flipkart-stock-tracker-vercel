@@ -490,6 +490,34 @@ function detectAndCleanUrl(rawUrl) {
   }
 }
 
+// In-Memory Fallback Store (Guarantees 100% uptime even if Supabase is paused or table missing)
+let memoryProducts = PRELOADED_PRODUCTS.map((item, idx) => {
+  const parsed = detectAndCleanUrl(item.url) || { store: 'FLIPKART', clean: item.url, pid: null, lid: null };
+  return {
+    id: `mem-${idx + 1}`,
+    name: item.name,
+    url: parsed.clean,
+    pid: parsed.pid || null,
+    lid: parsed.lid || null,
+    pincode: item.pincode || DEFAULT_PINCODE,
+    mode: item.mode || 'PRICE',
+    target_price: item.target_price || null,
+    last_price: null,
+    last_mrp: null,
+    lowest_price: null,
+    offers_text: null,
+    image_url: null,
+    status: 'CHECKING',
+    error_message: null,
+    alert_sent: false,
+    active: true,
+    created_at: new Date(Date.now() - idx * 1000).toISOString(),
+    last_checked_at: null
+  };
+});
+let usingMemoryFallback = false;
+let lastDbError = null;
+
 function getStoreFromUrl(url) {
   const s = String(url || '').toLowerCase();
   if (s.includes('amazon.') || s.includes('amzn.')) return 'AMAZON';
@@ -1039,16 +1067,26 @@ async function fetchProductUniversal(product) {
 }
 
 async function safeUpdateProduct(id, updates) {
-  const { error } = await supabase.from('tracked_products').update(updates).eq('id', id);
-  if (error) {
-    const fallback = {
-      status: updates.status,
-      last_price: updates.last_price,
-      alert_sent: updates.alert_sent,
-      last_checked_at: updates.last_checked_at
-    };
-    if (updates.name) fallback.name = updates.name;
-    await supabase.from('tracked_products').update(fallback).eq('id', id);
+  const memIdx = memoryProducts.findIndex(x => String(x.id) === String(id));
+  if (memIdx !== -1) {
+    memoryProducts[memIdx] = { ...memoryProducts[memIdx], ...updates };
+  }
+  if (String(id).startsWith('mem-')) return;
+  try {
+    const { error } = await supabase.from('tracked_products').update(updates).eq('id', id);
+    if (error) {
+      lastDbError = error.message;
+      const fallback = {
+        status: updates.status,
+        last_price: updates.last_price,
+        alert_sent: updates.alert_sent,
+        last_checked_at: updates.last_checked_at
+      };
+      if (updates.name) fallback.name = updates.name;
+      await supabase.from('tracked_products').update(fallback).eq('id', id);
+    }
+  } catch (e) {
+    lastDbError = e.message;
   }
 }
 
@@ -1056,8 +1094,23 @@ async function safeUpdateProduct(id, updates) {
 // BULK IMPORT / AUTO-SEED HELPER
 // =========================================================================
 async function importProductsList(itemsList) {
-  const { data: existing } = await supabase.from('tracked_products').select('url, pincode');
-  const existingSet = new Set((existing || []).map(x => `${x.url}|${x.pincode}`));
+  let existing = [];
+  let dbOk = true;
+  try {
+    const { data, error } = await supabase.from('tracked_products').select('url, pincode');
+    if (error) {
+      dbOk = false;
+      lastDbError = error.message;
+    } else {
+      existing = data || [];
+    }
+  } catch (e) {
+    dbOk = false;
+    lastDbError = e.message;
+  }
+
+  const baseList = dbOk ? existing : memoryProducts;
+  const existingSet = new Set((baseList || []).map(x => `${x.url}|${x.pincode}`));
 
   let added = 0;
   let skipped = 0;
@@ -1093,10 +1146,25 @@ async function importProductsList(itemsList) {
   }
 
   if (rowsToInsert.length > 0) {
-    for (let i = 0; i < rowsToInsert.length; i += 25) {
-      const chunk = rowsToInsert.slice(i, i + 25);
-      const { error } = await supabase.from('tracked_products').insert(chunk);
-      if (!error) added += chunk.length;
+    if (dbOk) {
+      for (let i = 0; i < rowsToInsert.length; i += 25) {
+        const chunk = rowsToInsert.slice(i, i + 25);
+        const { error } = await supabase.from('tracked_products').insert(chunk);
+        if (!error) {
+          added += chunk.length;
+        } else {
+          lastDbError = error.message;
+          for (const r of chunk) {
+            memoryProducts.unshift({ ...r, id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, created_at: new Date().toISOString() });
+            added++;
+          }
+        }
+      }
+    } else {
+      for (const r of rowsToInsert) {
+        memoryProducts.unshift({ ...r, id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, created_at: new Date().toISOString() });
+        added++;
+      }
     }
   }
 
@@ -1220,18 +1288,38 @@ async function checkAllProducts(batchLimit = 0, forceNotify = false) {
     do {
       scanRequested = false;
       const cycleStart = Date.now();
-      let query = supabase
-        .from('tracked_products')
-        .select('*')
-        .eq('active', true)
-        .order('last_checked_at', { ascending: true, nullsFirst: true });
+      let products = [];
+      try {
+        let query = supabase
+          .from('tracked_products')
+          .select('*')
+          .eq('active', true)
+          .order('last_checked_at', { ascending: true, nullsFirst: true });
 
-      if (batchLimit > 0) {
-        query = query.limit(batchLimit);
+        if (batchLimit > 0) {
+          query = query.limit(batchLimit);
+        }
+
+        const { data, error } = await query;
+        if (error) {
+          lastDbError = error.message;
+          usingMemoryFallback = true;
+          products = memoryProducts.filter(x => x.active);
+        } else {
+          usingMemoryFallback = false;
+          products = data || [];
+        }
+      } catch (e) {
+        lastDbError = e.message;
+        usingMemoryFallback = true;
+        products = memoryProducts.filter(x => x.active);
       }
 
-      const { data: products, error } = await query;
-      if (error || !products || products.length === 0) break;
+      if (batchLimit > 0 && usingMemoryFallback) {
+        products = products.slice(0, batchLimit);
+      }
+
+      if (!products || products.length === 0) break;
 
       for (const p of products) {
         await processSingleProduct(p, forceNotify);
@@ -1495,11 +1583,15 @@ const HTML = `<!DOCTYPE html>
       function doLogin() {
         var val = byId("pwd").value.trim();
         if (!val) { byId("loginErr").textContent = "Password enter karein"; return; }
-        token = val;
         byId("loginBtn").textContent = "Logging in...";
-        api("/api/products").then(function(res) {
+        fetch("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: val })
+        }).then(function(res) {
           byId("loginBtn").textContent = "Login";
           if (res.ok) {
+            token = val;
             localStorage.setItem("fk_pass", token);
             showApp();
             loadList();
@@ -1787,10 +1879,29 @@ app.get('/api/health', checkAuth, (req, res) => {
   });
 });
 
+app.post('/api/login', (req, res) => {
+  const pwd = String(req.body?.password || '').trim();
+  if (pwd !== ADMIN_PASSWORD) {
+    return res.status(401).json({ error: 'Galat Password!' });
+  }
+  res.json({ ok: true, token: ADMIN_PASSWORD });
+});
+
 app.get('/api/products', checkAuth, async (req, res) => {
-  const { data, error } = await supabase.from('tracked_products').select('*').order('created_at', { ascending: false });
-  if (error) return res.status(500).json({ error: error.message });
-  res.json(data);
+  try {
+    const { data, error } = await supabase.from('tracked_products').select('*').order('created_at', { ascending: false });
+    if (error) {
+      lastDbError = error.message;
+      usingMemoryFallback = true;
+      return res.json(memoryProducts);
+    }
+    usingMemoryFallback = false;
+    return res.json(data || []);
+  } catch (e) {
+    lastDbError = e.message;
+    usingMemoryFallback = true;
+    return res.json(memoryProducts);
+  }
 });
 
 app.post('/api/scan-now', checkAuth, async (req, res) => {
@@ -1800,13 +1911,17 @@ app.post('/api/scan-now', checkAuth, async (req, res) => {
 
 // Send Instant Digest of All Active Products to Telegram in One Click
 app.post('/api/send-all-telegram', checkAuth, async (req, res) => {
-  const { data: products, error } = await supabase
-    .from('tracked_products')
-    .select('*')
-    .eq('active', true)
-    .order('created_at', { ascending: false });
-
-  if (error) return res.status(500).json({ error: error.message });
+  let products = [];
+  try {
+    const { data, error } = await supabase
+      .from('tracked_products')
+      .select('*')
+      .eq('active', true)
+      .order('created_at', { ascending: false });
+    products = error ? memoryProducts.filter(x => x.active) : (data || []);
+  } catch (e) {
+    products = memoryProducts.filter(x => x.active);
+  }
   if (!products || !products.length) return res.json({ ok: true, sent: 0 });
 
   // Send in chunks of 10 products per Telegram message so all 52 products arrive instantly
@@ -1852,7 +1967,7 @@ app.post('/api/products', checkAuth, async (req, res) => {
 
   const validMode = mode === 'PRICE' ? 'PRICE' : 'STOCK';
 
-  const { error } = await supabase.from('tracked_products').insert([{
+  const newItem = {
     name: name?.trim() || `${parsed.store} Product`,
     url: parsed.clean,
     pid: parsed.pid || null,
@@ -1863,9 +1978,18 @@ app.post('/api/products', checkAuth, async (req, res) => {
     status: 'CHECKING',
     alert_sent: false,
     active: true
-  }]);
+  };
 
-  if (error) return res.status(500).json({ error: error.message });
+  try {
+    const { error } = await supabase.from('tracked_products').insert([newItem]);
+    if (error) {
+      lastDbError = error.message;
+      memoryProducts.unshift({ ...newItem, id: `mem-${Date.now()}`, created_at: new Date().toISOString() });
+    }
+  } catch (e) {
+    lastDbError = e.message;
+    memoryProducts.unshift({ ...newItem, id: `mem-${Date.now()}`, created_at: new Date().toISOString() });
+  }
   checkAllProducts(1);
   res.json({ success: true });
 });
